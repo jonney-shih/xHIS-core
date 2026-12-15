@@ -40,13 +40,22 @@ import { containerId, deploymentId, nodeId } from '../instructions/ids.js';
  */
 async function main(): Promise<void> {
   const kubeConfig = new KubeConfig();
-  try {
+  // Checked explicitly, not via try/catch around loadFromCluster() --
+  // found the hard way, against a real cluster: @kubernetes/client-node's
+  // loadFromCluster() never throws when KUBERNETES_SERVICE_HOST/_PORT are
+  // unset. It happily builds a Cluster with server: "https://undefined:
+  // undefined" instead, which only fails later, confusingly, as a
+  // "TypeError: Invalid URL" from the first real request -- not here,
+  // and not in a way a try/catch around this call could ever have
+  // caught. Checking the env vars ourselves is the only reliable way to
+  // tell "running in a pod" from "running by hand."
+  if (process.env['KUBERNETES_SERVICE_HOST'] && process.env['KUBERNETES_SERVICE_PORT']) {
     kubeConfig.loadFromCluster();
-  } catch {
-    // Not running inside a pod (no service-account token file) --
-    // fall back to the caller's own kubeconfig, for running this
-    // smoke test by hand against a real or local cluster during
-    // development. A real in-cluster run always takes the try branch.
+  } else {
+    // Not running inside a pod -- fall back to the caller's own
+    // kubeconfig, for running this smoke test by hand against a real or
+    // local cluster during development. A real in-cluster run always
+    // takes the branch above.
     kubeConfig.loadFromDefault();
   }
 
