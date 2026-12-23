@@ -4305,3 +4305,50 @@ already consumed — neither of those two functions changed at all.
   ingestion layer; building the others ahead of a real, stated need for
   each would be exactly the premature-abstraction mistake this
   codebase's own history already avoids elsewhere.
+
+## Resolved: lab result amendment (`AmendLabResult`)
+
+`docs/GO_LIVE_GAP_ASSESSMENT.md` found a real defect, not just a missing
+feature: `parseFhirDiagnosticReportAsLabResultMessage` accepted FHIR
+`amended`/`corrected` reports as authoritative, but the only instruction
+the ingestion path could produce, `ReportLabResult`, refuses any order
+that is no longer `ordered` (`LabOrderNotPending`). A laboratory
+re-issuing a corrected result was therefore parsed successfully and then
+rejected at the domain, leaving the old (possibly wrong) value as the
+order's result.
+
+- **A new instruction, not a relaxed `ReportLabResult`.** Letting
+  `ReportLabResult` overwrite a resulted order would have fixed the
+  symptom and destroyed the history. `AmendLabResult` is a separate,
+  explicitly named act at the same `approval-required` tier, so the
+  audit trail says "corrected", not "reported again".
+- **History is kept in the record.** `LabOrderRecord.amendments` holds
+  one `{ previousResult, amendedAt }` per amendment, oldest first;
+  `result` is always the current value and `resultedAt` stays the time of
+  the original observation. The `LabResultAmended` effect also carries
+  `previousResult`, so anything consuming effects can see what changed.
+- **Only valid on a `resulted` order** (`LabOrderNotResulted` otherwise).
+  An amendment arriving before any result, or for a cancelled order, is
+  refused loudly rather than silently promoted to a first result: if the
+  original report was lost, an operator should see that. The message is
+  not marked processed, so it can be redelivered once the original lands.
+- **An amendment identical to the current result is refused**
+  (`LabResultUnchanged`). This keeps the belt-and-suspenders property
+  `ingestExternalLabResult` already documents: if a crash lands between
+  commit and `markProcessed`, the redelivery fails in the domain instead
+  of appending a duplicate history entry.
+- **FHIR mapping.** `amended`/`corrected` produce a message with
+  `amendment.amendedAt`, taken from `issued` when present (it is when the
+  correction was made) and otherwise `effectiveDateTime`. `final` is
+  unchanged. A malformed `issued` on an amendment is refused, not guessed.
+- **What this does not do.** It does not notify anyone who already read
+  the old value; there is no notification mechanism in the system yet.
+  It does not model *why* a result was amended (no reason code) or who
+  amended it beyond the audit record. It does not handle a corrected
+  report arriving under a different `ServiceRequest`. `imaging`'s
+  `ReportStudy` very likely has the same limitation and was not touched.
+- **Proven.** 21 new tests: handler (history, repeated amendments,
+  immutability, not-found / not-resulted / cancelled / unchanged), the
+  validator, the verifier tier, the external adapter (applied,
+  duplicate, store-behind, out-of-order), and FHIR parsing and
+  end-to-end ingestion of final then corrected.

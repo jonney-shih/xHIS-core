@@ -1,5 +1,6 @@
 import type { HandlerRegistry } from '../../../../core/execution/handler.js';
 import type { LabContext, LabEffect, LabError, LabInstruction } from '../../types.js';
+import { amendLabResultHandler } from '../amendLabResult.js';
 import { orderLabTestHandler } from '../orderLabTest.js';
 import { reportLabResultHandler } from '../reportLabResult.js';
 
@@ -15,6 +16,7 @@ import { reportLabResultHandler } from '../reportLabResult.js';
 const incomplete = {
   OrderLabTest: orderLabTestHandler,
   ReportLabResult: reportLabResultHandler,
+  AmendLabResult: amendLabResultHandler,
   // @ts-expect-error - CancelLabOrder intentionally omitted to prove the registry is total
 } satisfies HandlerRegistry<LabContext, LabInstruction, LabEffect, LabError>;
 

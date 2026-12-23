@@ -34,6 +34,8 @@ function summarizeInstruction(instruction: LabInstruction): string {
       return `OrderLabTest — ${instruction.orderId} / ${instruction.testCode}`;
     case 'ReportLabResult':
       return `ReportLabResult — ${instruction.orderId}`;
+    case 'AmendLabResult':
+      return `AmendLabResult — ${instruction.orderId}`;
     case 'CancelLabOrder':
       return `CancelLabOrder — ${instruction.orderId}`;
   }

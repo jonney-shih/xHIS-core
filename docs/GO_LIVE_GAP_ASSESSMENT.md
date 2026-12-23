@@ -75,7 +75,7 @@
 | **标本** | 没有采检、标签、条码、接收、拒收、标本品质问题、容器。没有 accession number。整个"采检 → 送检 → 接收"链完全不存在。 | P0 |
 | **结构化结果** | 结果是单一字符串：没有数值、单位、参考区间、异常旗标、方法、多项目结果。无法做趋势、CDSS 或危急值判断。 | P0 |
 | **危急值** | 没有危急值定义、通报、确认回复、限时追踪。 | P0 |
-| **结果更正** | **已确认的实际缺陷**：FHIR 解析器接受 `amended`/`corrected` 状态（`fhirLabResultAdapter.ts:75`），但 `ReportLabResult` 对已出结果的订单一律回 `LabOrderNotPending`（`reportLabResult.ts`）。也就是说，实验室更正后重发的报告会被拒收，而且没有"更正/修订"指令与版本保留。 | P0 |
+| **结果更正** | ~~**已确认的实际缺陷**：FHIR 解析器接受 `amended`/`corrected`，但 `ReportLabResult` 对已出结果的订单一律回 `LabOrderNotPending`，更正后重发的报告会被拒收。~~ **已修复**：新增 `AmendLabResult` 指令，保留被取代的结果文字，FHIR `amended`/`corrected` 改走此路径。见 `DETERMINISTIC_CORE_PATTERN.md` 末尾 "Resolved: lab result amendment"。仍待做：更正后通知已读取旧值的医师/护理（属"通知"缺口）；imaging 同样的问题尚未处理。 | ~~P0~~ 已修 |
 | **结果审核/授权** | 有 approval-required，但没有"初审/复审/发布"分阶段，也没有仪器接口与自动审核规则。 | P1 |
 | **通知** | 结果出来后通知开单医师/护理的机制不存在。 | P1 |
 | **重送与外送** | 没有外送检验、复检、reflex testing、检验取消的原因码。 | P2 |
@@ -90,7 +90,7 @@
 | **outpatient / CPOE** | 签到、SOAP 记录/定稿、下单（lab/imaging/pharmacy）、结案 | 没有取消/修改订单（计划文件已自述）；订单明细极简（pharmacy 只有 `medicationCode`）；没有套餐/常用医嘱、诊断（ICD）、处置、转诊、开立证明；没有医师签章/电子签名；SOAP 定稿后的修订/加注（addendum）机制。 | P0 |
 | **inpatient** | 病房指派、转病房、进度记录/定稿 | 没有入院评估、医嘱（住院医嘱与 CPOE 是两套）、会诊、手术/麻醉、护理记录、出院摘要；与 `bed` 刻意分离但没有串接。 | P0 |
 | **emergency** | 挂号、检伤、处置结果 | **没有找到 emergency → inpatient 或 outpatient 的串接**（integration 目录里没有对应文件）；没有留观、重大伤病、转院；检伤只有基本信息。 | P1 |
-| **imaging** | 下单、存档、报告、取消 | 没有 DICOM/PACS 对接、检查排程、造影剂过敏与肾功能检查、辐射剂量、危急发现通报、报告更正。与 lab 同样的更正问题**待确认**。 | P1 |
+| **imaging** | 下单、存档、报告、取消 | 没有 DICOM/PACS 对接、检查排程、造影剂过敏与肾功能检查、辐射剂量、危急发现通报、报告更正。`ReportStudy` 要求状态为 `performed`（`reportStudy.ts`），所以**很可能**有和 lab 修复前相同的问题（已出报告无法更正）；尚未验证，也未修复。 | P1 |
 | **patient / bed** | 入出院、床位指派/释放 | 没有转床、隔离、清洁状态、预约入住；`bed` 的 `BedNotFound` 依赖外部先建好床位主档，主档维护不在系统内。 | P1 |
 | **scheduling** | 开刀房类预约、冲突检测 | 只检测冲突，**不求最佳排程**（类型文件自述）；没有资源（人员、设备）建模、门诊挂号、候补。 | P2 |
 | **ledger** | 借贷分录、反转 | 见 A9。没有批价、折扣、押金、自费/健保拆分、对账。 | P1 |

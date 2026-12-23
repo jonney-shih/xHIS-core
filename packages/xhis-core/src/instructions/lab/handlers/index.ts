@@ -1,5 +1,6 @@
 import type { HandlerRegistry } from '../../../core/execution/handler.js';
 import type { LabContext, LabEffect, LabError, LabInstruction } from '../types.js';
+import { amendLabResultHandler } from './amendLabResult.js';
 import { cancelLabOrderHandler } from './cancelLabOrder.js';
 import { orderLabTestHandler } from './orderLabTest.js';
 import { reportLabResultHandler } from './reportLabResult.js';
@@ -13,5 +14,6 @@ import { reportLabResultHandler } from './reportLabResult.js';
 export const labHandlerRegistry = {
   OrderLabTest: orderLabTestHandler,
   ReportLabResult: reportLabResultHandler,
+  AmendLabResult: amendLabResultHandler,
   CancelLabOrder: cancelLabOrderHandler,
 } satisfies HandlerRegistry<LabContext, LabInstruction, LabEffect, LabError>;

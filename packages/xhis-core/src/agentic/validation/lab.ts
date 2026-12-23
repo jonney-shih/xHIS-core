@@ -6,6 +6,7 @@ import type { InstructionValidatorRegistry } from './validator.js';
 
 type OrderLabTest = Extract<LabInstruction, { kind: 'OrderLabTest' }>;
 type ReportLabResult = Extract<LabInstruction, { kind: 'ReportLabResult' }>;
+type AmendLabResult = Extract<LabInstruction, { kind: 'AmendLabResult' }>;
 type CancelLabOrder = Extract<LabInstruction, { kind: 'CancelLabOrder' }>;
 
 export function validateOrderLabTest(candidate: unknown): Result<OrderLabTest, readonly string[]> {
@@ -50,6 +51,26 @@ export function validateReportLabResult(candidate: unknown): Result<ReportLabRes
   });
 }
 
+export function validateAmendLabResult(candidate: unknown): Result<AmendLabResult, readonly string[]> {
+  const c = candidate as Record<string, unknown>;
+  const issues: string[] = [];
+
+  if (!isNonEmptyString(c['orderId'])) issues.push("'orderId' must be a non-empty string");
+  if (!isNonEmptyString(c['result'])) issues.push("'result' must be a non-empty string");
+  if (!isIsoTimestamp(c['amendedAt'])) issues.push("'amendedAt' must be an ISO-8601 timestamp string");
+
+  if (issues.length > 0) {
+    return err(issues);
+  }
+
+  return ok({
+    kind: 'AmendLabResult',
+    orderId: labOrderId(c['orderId'] as string),
+    result: c['result'] as string,
+    amendedAt: isoTimestamp(c['amendedAt'] as string),
+  });
+}
+
 function validateCancelLabOrder(candidate: unknown): Result<CancelLabOrder, readonly string[]> {
   const c = candidate as Record<string, unknown>;
   const issues: string[] = [];
@@ -76,5 +97,6 @@ function validateCancelLabOrder(candidate: unknown): Result<CancelLabOrder, read
 export const labInstructionValidators = {
   OrderLabTest: validateOrderLabTest,
   ReportLabResult: validateReportLabResult,
+  AmendLabResult: validateAmendLabResult,
   CancelLabOrder: validateCancelLabOrder,
 } satisfies InstructionValidatorRegistry<LabInstruction>;

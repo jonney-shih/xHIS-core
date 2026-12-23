@@ -195,3 +195,85 @@ describe('ingestExternalLabResult re-validates against the real lab state before
     expect(latest.orders['order-2']!.status).toBe('cancelled');
   });
 });
+
+describe('ingestExternalLabResult with an amendment message', () => {
+  const resultedContext: LabContext = {
+    orders: {
+      'order-1': {
+        orderId: labOrderId('order-1'),
+        encounterId: encounterId('encounter-1'),
+        testCode: 'K',
+        status: 'resulted',
+        orderedAt: isoTimestamp('2026-07-20T00:00:00.000Z'),
+        result: 'K 6.1',
+        resultedAt: isoTimestamp('2026-07-20T01:00:00.000Z'),
+      },
+    },
+  };
+
+  const amendment: ExternalLabResultMessage = {
+    messageControlId: 'msg-2',
+    orderId: labOrderId('order-1'),
+    result: 'K 4.1',
+    resultedAt: isoTimestamp('2026-07-20T01:00:00.000Z'),
+    amendment: { amendedAt: isoTimestamp('2026-07-20T05:00:00.000Z') },
+  };
+
+  it('applies it as AmendLabResult: the order now carries the corrected text and the replaced one', async () => {
+    const store = createFileMessageIdempotencyStore(storeFile);
+    const { committer, commits } = recordingCommitter();
+
+    const result = await ingestExternalLabResult(store, committer, labEngine, resultedContext, amendment);
+
+    expect(result.outcome).toEqual({ kind: 'ingested', orderId: 'order-1' });
+    const order = result.context.orders['order-1']!;
+    expect(order.result).toBe('K 4.1');
+    expect(order.resultedAt).toBe('2026-07-20T01:00:00.000Z');
+    expect(order.amendments).toEqual([{ previousResult: 'K 6.1', amendedAt: '2026-07-20T05:00:00.000Z' }]);
+    expect(commits).toEqual([[expect.objectContaining({ kind: 'LabResultAmended', previousResult: 'K 6.1' })]]);
+  });
+
+  it('a redelivery is a duplicate via the store', async () => {
+    const store = createFileMessageIdempotencyStore(storeFile);
+    const { committer, commits } = recordingCommitter();
+
+    await ingestExternalLabResult(store, committer, labEngine, resultedContext, amendment);
+    const again = await ingestExternalLabResult(store, committer, labEngine, resultedContext, amendment);
+
+    expect(again.outcome).toEqual({ kind: 'duplicate', messageControlId: 'msg-2' });
+    expect(commits).toHaveLength(1);
+  });
+
+  it('if the store is behind what was committed, the domain refuses the same text again rather than recording a second amendment', async () => {
+    const store = createFileMessageIdempotencyStore(storeFile);
+    const { committer } = recordingCommitter();
+
+    const reaction = reactToExternalLabResultMessage(labEngine, resultedContext, amendment);
+    committer.commit(reaction.context, reaction.effects);
+    expect(store.hasProcessed('msg-2')).toBe(false);
+
+    const redelivered = await ingestExternalLabResult(store, committer, labEngine, reaction.context, amendment);
+
+    expect(redelivered.outcome).toEqual({
+      kind: 'ingestion-failed',
+      orderId: 'order-1',
+      error: { kind: 'LabResultUnchanged', orderId: 'order-1' },
+    });
+    expect((await committer.readLatest())?.orders['order-1']?.amendments).toHaveLength(1);
+  });
+
+  it('an amendment for an order with no result yet fails loudly instead of becoming its first result', async () => {
+    const store = createFileMessageIdempotencyStore(storeFile);
+    const { committer, commits } = recordingCommitter();
+
+    const result = await ingestExternalLabResult(store, committer, labEngine, contextWithPendingOrder, amendment);
+
+    expect(result.outcome).toEqual({
+      kind: 'ingestion-failed',
+      orderId: 'order-1',
+      error: { kind: 'LabOrderNotResulted', orderId: 'order-1' },
+    });
+    expect(commits).toHaveLength(0);
+    expect(store.hasProcessed('msg-2')).toBe(false);
+  });
+});

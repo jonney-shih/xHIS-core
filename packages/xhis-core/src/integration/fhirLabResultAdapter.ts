@@ -42,7 +42,11 @@ import type { MessageIdempotencyStore } from './externalMessageIdempotency.js';
  *   clinically-relevant moment the observation was actually made, not
  *   the moment the report document itself was issued, when the
  *   (optional) former is present.
- * - `status` must be `final`, `amended`, or `corrected` — a
+ * - `status` must be `final`, `amended`, or `corrected`; the latter two
+ *   produce a message carrying `amendment` (applied as `AmendLabResult`,
+ *   with `issued`, when present, as `amendedAt`, since
+ *   `effectiveDateTime` is when the specimen was observed, not when the
+ *   correction was made) — a
  *   `preliminary`/`registered`/`partial`/`cancelled`/
  *   `entered-in-error` report is refused, not silently ingested as if
  *   it were authoritative. A real clinical-safety check this parser
@@ -73,6 +77,8 @@ export type FhirParseError =
   | { readonly kind: 'MalformedResultTimestamp'; readonly value: string };
 
 const FINALIZED_REPORT_STATUSES = new Set(['final', 'amended', 'corrected']);
+/** FHIR statuses meaning "this replaces a report already issued". */
+const AMENDMENT_REPORT_STATUSES = new Set(['amended', 'corrected']);
 
 /**
  * Only the fields this parser actually reads from a FHIR R4
@@ -160,12 +166,22 @@ export function parseFhirDiagnosticReportAsLabResultMessage(
     return err({ kind: 'MalformedResultTimestamp', value: rawTimestamp });
   }
 
-  return ok({
+  const base = {
     messageControlId,
     orderId: labOrderId(referenceId),
     result: conclusion,
     resultedAt: isoTimestamp(rawTimestamp),
-  });
+  };
+
+  if (!AMENDMENT_REPORT_STATUSES.has(status)) {
+    return ok(base);
+  }
+
+  if (typeof report.issued === 'string' && Number.isNaN(Date.parse(report.issued))) {
+    return err({ kind: 'MalformedResultTimestamp', value: report.issued });
+  }
+  const amendedAt = typeof report.issued === 'string' ? report.issued : rawTimestamp;
+  return ok({ ...base, amendment: { amendedAt: isoTimestamp(amendedAt) } });
 }
 
 export type FhirIngestOutcome = IngestOutcome | { readonly kind: 'fhir-parse-failed'; readonly error: FhirParseError };
