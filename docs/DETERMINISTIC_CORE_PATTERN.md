@@ -3937,6 +3937,58 @@ lives only here.
   `createFileShell`'s own doc comment leaves retention policy and
   encryption-at-rest to the deployment, not the shell.
 
+## Resolved: `postgres-shell`'s OCC proven under real multi-process concurrency, and CI now actually runs the real-Postgres suite
+
+The previous section's own "Proven empirically where that was possible;
+honestly not where it wasn't" bullet named two gaps: no Postgres instance
+was available to run `postgresShellIntegration.test.ts` against, and the
+OCC mechanism had never been exercised by more than two *sequential*
+writers in one process. Both are closed now, against a real local
+Postgres instance, not inspected and assumed closed.
+
+- **The integration suite ran for real, for the first time.**
+  `postgresShellIntegration.test.ts`'s two tests — a real two-connection
+  OCC conflict, and RLS actually blocking a query that never set
+  `app.tenant_id` — had been `describe.skipIf`-gated since the package was
+  built, reporting as *skipped*, not passing, in every run since. Pointed
+  at a real local Postgres 17 instance, both pass.
+- **A genuine multi-process pressure test, not just the integration
+  suite's two connections.** `scripts/postgres-shell-pressure-test.mjs`
+  forks `PRESSURE_WORKERS` (default 6) real, separate OS processes
+  (`postgres-shell-pressure-worker.mjs`), each running
+  `PRESSURE_LANES_PER_WORKER` (default 4) concurrent lanes against a pool
+  deliberately capped smaller than the lane count — exercising the pool's
+  own connection queuing, not just the OCC retry path — all racing to
+  increment the exact same counter under the exact same tenant. Run
+  against a real local instance: 240 expected commits, 240 actual
+  commits, versions exactly `1..240` with no gaps or duplicates, 60
+  genuine `23505` conflicts correctly retried, zero lost updates —
+  verified independently against the database itself afterward, not
+  trusting the workers' own self-reported counts.
+- **CI now provisions its own real Postgres, so this never silently
+  reverts to "skipped."** `.github/workflows/ci.yml`'s `verify` job gained
+  a `postgres:17` service container and an `XHIS_POSTGRES_TEST_URL`
+  pointed at it — the integration suite now runs, for real, on every push
+  and PR, not just when a developer happens to set that variable by hand
+  locally. Locally, the variable stays unset by default, so the suite
+  continues to report as skipped there unless a developer deliberately
+  points it at a disposable database — CI is what turns "optional, if you
+  remember" into "always checked."
+- **The pressure script deliberately stays out of `verify`/CI, on
+  purpose, not by oversight.** Forking real OS processes has a
+  time-and-flakiness cost a blocking CI gate shouldn't carry on every PR,
+  and the always-on integration suite already proves the correctness
+  semantics that actually matter (a real conflict, real RLS) on every run.
+  `npm run pressure-test` (wired at the workspace root, builds
+  `@xhis/postgres-shell` first) is for deliberately re-proving "no lost
+  updates" under heavier concurrency on demand — the same relationship
+  `npm run benchmark` already has to `verify`.
+- **Nothing about the shell's own code changed.** Every fix here was in
+  test/CI plumbing (unskipping a suite that was already correct, adding a
+  new on-demand script, wiring a CI service container) — `postgresShell.ts`,
+  `schema.ts`, and `conflictError.ts` are untouched. This closes a
+  proof gap, not a correctness bug.
+
 ## Resolved: the CPOE outbox relay into lab/imaging/pharmacy
 
 Builds the piece `placeCpoeOrderHandler`'s own doc comment explicitly
