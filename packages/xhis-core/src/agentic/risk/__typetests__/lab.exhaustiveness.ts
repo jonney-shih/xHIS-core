@@ -9,6 +9,7 @@ import type { RiskTierRegistry } from '../tiers.js';
 const incomplete = {
   OrderLabTest: 'review-required',
   ReportLabResult: 'approval-required',
+  AmendLabResult: 'approval-required',
   // @ts-expect-error - CancelLabOrder intentionally omitted to prove the registry is total
 } satisfies RiskTierRegistry<LabInstruction>;
 

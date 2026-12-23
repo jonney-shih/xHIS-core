@@ -1,5 +1,5 @@
 import type { LabInstruction } from '../../../instructions/lab/types.js';
-import { validateOrderLabTest, validateReportLabResult } from '../lab.js';
+import { validateAmendLabResult, validateOrderLabTest, validateReportLabResult } from '../lab.js';
 import type { InstructionValidatorRegistry } from '../validator.js';
 
 /**
@@ -10,6 +10,7 @@ import type { InstructionValidatorRegistry } from '../validator.js';
 const incomplete = {
   OrderLabTest: validateOrderLabTest,
   ReportLabResult: validateReportLabResult,
+  AmendLabResult: validateAmendLabResult,
   // @ts-expect-error - CancelLabOrder intentionally omitted to prove the registry is total
 } satisfies InstructionValidatorRegistry<LabInstruction>;
 
