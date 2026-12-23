@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2-7 not started.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, step 2 (`xhis-api` skeleton) done, steps 3-7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -101,9 +101,19 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    When `xhis-api` is created, add it to the guard's `CLINICAL_CONSUMERS`
    and give it its own `coreBoundary.guard.test.ts` that allows exactly
    `@xhis/core/clinical`.
-2. **`xhis-api` skeleton**: server, config, health check, in-memory
+2. ~~**`xhis-api` skeleton**: server, config, health check, in-memory
    shell wiring; extend the boundary guard so HTTP frameworks are
-   allowed in this package but still banned in `xhis-core`.
+   allowed in this package but still banned in `xhis-core`.~~
+   **Done:** `packages/xhis-api` (Fastify 5). `GET /healthz` (liveness),
+   `GET /readyz` (can the shell be read; 503 without leaking why), a stable
+   JSON error shape (500 never carries the error message), env config
+   (`XHIS_API_HOST` default `127.0.0.1`, `XHIS_API_PORT`, `XHIS_API_LOG_LEVEL`)
+   validated before listening, and an in-memory outpatient shell behind an
+   `ApiServices` interface so step 4 swaps in `@xhis/postgres-shell` in
+   `server.ts` only. Its own `coreBoundary.guard.test.ts` allows only
+   `@xhis/core` and `@xhis/core/clinical` and bans DB drivers and client
+   code; `hybridArchitectureBoundary.guard.test.ts` still bans `fastify`
+   under `xhis-core/src`. No domain routes and no authentication yet.
 3. **Read endpoints** over `readLatest()`; contract tests.
 4. **`POST …/orders`** end to end against Postgres (reuse the
    `postgresShellIntegration` test support), including the stale-commit

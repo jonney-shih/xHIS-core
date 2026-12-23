@@ -1,0 +1,68 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * The CI-enforced half of `docs/CPOE_CLIENT_PLAN.md`'s Decision 1b, seen
+ * from the consumer's side. `packages/xhis-core/tests/architecture/
+ * clinicalEntryPoint.guard.test.ts` makes sure nobody *else* imports
+ * `@xhis/core/clinical`; this makes sure `xhis-api` reaches `@xhis/core`
+ * only through the two sanctioned specifiers, and never takes over work
+ * that belongs elsewhere:
+ *
+ * - no other `@xhis/core/...` path, and no relative reach into
+ *   `../xhis-core/` -- the same deep-import ban `xguard` lives under;
+ * - no database driver (`pg`, ...): persistence goes through an
+ *   `ImperativeShell` such as `@xhis/postgres-shell`, composed in
+ *   `server.ts`, never written into a route handler;
+ * - no client/DOM code: rendering is the client package's job.
+ */
+const BANNED: readonly { readonly label: string; readonly pattern: RegExp }[] = [
+  {
+    label: "a '@xhis/core/...' import other than '@xhis/core/clinical'",
+    pattern: /from\s+['"]@xhis\/core\/(?!clinical['"])[^'"]+['"]/,
+  },
+  { label: "a require of '@xhis/core/...'", pattern: /require\(\s*['"]@xhis\/core\/[^'"]+['"]\s*\)/ },
+  { label: "a relative import reaching into '../xhis-core/'", pattern: /from\s+['"][./]+xhis-core\/[^'"]+['"]/ },
+  {
+    label: 'a database driver import',
+    pattern: /from\s+['"](pg|mysql2?|mongodb|better-sqlite3|sqlite3|prisma|@prisma\/client|typeorm|knex)['"]/,
+  },
+  { label: 'a React import', pattern: /from\s+['"]react(-dom)?['"]/ },
+  { label: 'a DOM document API call', pattern: /\bdocument\.\w/ },
+  { label: 'a DOM window API call', pattern: /\bwindow\.\w/ },
+];
+
+function collectSourceFiles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const fullPath = join(dir, entry);
+    if (statSync(fullPath).isDirectory()) {
+      files.push(...collectSourceFiles(fullPath));
+    } else if (entry.endsWith('.ts')) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+describe('xhis-api boundary guard', () => {
+  it("src/ reaches @xhis/core only via '@xhis/core' and '@xhis/core/clinical', and holds no DB driver or client code", () => {
+    const offenders: string[] = [];
+    for (const file of collectSourceFiles(join(process.cwd(), 'src'))) {
+      const source = readFileSync(file, 'utf8');
+      for (const { label, pattern } of BANNED) {
+        if (pattern.test(source)) offenders.push(`${file} looks like ${label}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('the patterns actually fire (guards against a regex that silently matches nothing)', () => {
+    const [deep, , relative, driver] = BANNED;
+    expect(deep!.pattern.test("import x from '@xhis/core/dist/agentic/shell/act.js';")).toBe(true);
+    expect(deep!.pattern.test("import x from '@xhis/core/clinical';")).toBe(false);
+    expect(relative!.pattern.test("import x from '../../xhis-core/src/index.js';")).toBe(true);
+    expect(driver!.pattern.test("import { Pool } from 'pg';")).toBe(true);
+  });
+});

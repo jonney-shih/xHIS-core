@@ -29,6 +29,13 @@ is still true before assuming otherwise; a runtime dependency or a
 `packages/xhis-core/src` would itself be a boundary violation, not
 something this package has ever needed.
 
+`packages/xhis-api` (`@xhis/api`) is the server-side HTTP adapter over the
+clinical domains (Fastify). It holds no domain logic: it authenticates,
+translates requests into instructions, and hands them to
+`actHuman()`/`act()`. It is the only package allowed to import
+`@xhis/core/clinical`, and it must not import a database driver — see
+[`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
+
 `packages/xguard` (`@xhis/xguard`) is a sibling package: the
 operational/production agentic domain (K8s sandbox lifecycle
 management, telemetry, self-healing) — see guardrail 4 below and
@@ -131,7 +138,7 @@ The dependency direction is one-way and enforced in both directions:
   verifier, risk tiers, approval policy, types, ID constructors),
   `actHuman`/`resolveActorForInstructions`, and the CPOE outbox relays
   are reachable only through this file, which is re-exports only. A
-  *clinical* consumer (today: only the planned `xhis-api`) imports it;
+  *clinical* consumer (today: only `xhis-api`) imports it;
   non-clinical siblings (`@xhis/xguard`, `@xhis/postgres-shell`,
   `@xhis/ldap-identity`) must not. `src/index.ts` must never re-export
   from it. CI-checked by
