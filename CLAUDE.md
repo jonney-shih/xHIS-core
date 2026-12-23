@@ -125,6 +125,19 @@ The dependency direction is one-way and enforced in both directions:
   `../xhis-core/src/...` reach-around, etc.). `@xhis/core`'s internal
   module layout is free to change behind that seam precisely because
   nothing outside it is allowed to depend on the shape directly.
+- **One sanctioned second entry point: `@xhis/core/clinical`**
+  (`packages/xhis-core/src/clinical.ts`). The root export stays
+  domain-agnostic; the 11 example clinical domains (engine, validators,
+  verifier, risk tiers, approval policy, types, ID constructors),
+  `actHuman`/`resolveActorForInstructions`, and the CPOE outbox relays
+  are reachable only through this file, which is re-exports only. A
+  *clinical* consumer (today: only the planned `xhis-api`) imports it;
+  non-clinical siblings (`@xhis/xguard`, `@xhis/postgres-shell`,
+  `@xhis/ldap-identity`) must not. `src/index.ts` must never re-export
+  from it. CI-checked by
+  [`packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts`](packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts);
+  any other `@xhis/core/<path>` import is still banned. See
+  [`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md) Decision 1b.
 
 Both directions are CI-enforced by
 [`packages/xguard/tests/architecture/coreBoundary.guard.test.ts`](packages/xguard/tests/architecture/coreBoundary.guard.test.ts) —

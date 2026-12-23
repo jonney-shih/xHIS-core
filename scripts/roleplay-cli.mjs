@@ -10,11 +10,9 @@
 // cycle undersells what actually happens across a real workflow, e.g.
 // outpatient's check-in -> SOAP note -> finalize -> CPOE order -> complete.
 //
-// The clinical domains deep-import @xhis/core's compiled dist/ for their
-// domain-specific pieces, since those are deliberately *not* part of
-// @xhis/core's own public surface (see that package's index.ts doc
-// comment: the clinical domains are worked examples of the pattern, not
-// reusable library code). The ops domain uses @xhis/xguard's public
+// The clinical domains come from @xhis/core's second public entry point,
+// @xhis/core/clinical (docs/CPOE_CLIENT_PLAN.md, Decision 1b) -- they are
+// deliberately *not* part of the domain-agnostic root export. The ops domain uses @xhis/xguard's public
 // surface directly, since it *is* meant to be consumed that way.
 //
 // This is a plain runtime JS script, not TypeScript -- the branded ID
@@ -48,6 +46,63 @@ import {
 } from '@xhis/core';
 import { createPostgresShell, ensureSchema } from '@xhis/postgres-shell';
 import {
+  patientEngine,
+  patientInstructionValidators,
+  patientVerifier,
+  patientRiskTiers,
+  EXAMPLE_patientApprovalPolicy,
+  bedEngine,
+  bedInstructionValidators,
+  bedVerifier,
+  bedRiskTiers,
+  EXAMPLE_bedApprovalPolicy,
+  labEngine,
+  labInstructionValidators,
+  labVerifier,
+  labRiskTiers,
+  EXAMPLE_labApprovalPolicy,
+  pharmacyEngine,
+  pharmacyInstructionValidators,
+  pharmacyVerifier,
+  pharmacyRiskTiers,
+  EXAMPLE_pharmacyApprovalPolicy,
+  schedulingEngine,
+  schedulingInstructionValidators,
+  schedulingVerifier,
+  schedulingRiskTiers,
+  EXAMPLE_schedulingApprovalPolicy,
+  ledgerEngine,
+  ledgerInstructionValidators,
+  ledgerVerifier,
+  ledgerRiskTiers,
+  EXAMPLE_ledgerApprovalPolicy,
+  imagingEngine,
+  imagingInstructionValidators,
+  imagingVerifier,
+  imagingRiskTiers,
+  EXAMPLE_imagingApprovalPolicy,
+  nursingEngine,
+  nursingInstructionValidators,
+  nursingVerifier,
+  nursingRiskTiers,
+  EXAMPLE_nursingApprovalPolicy,
+  outpatientEngine,
+  outpatientInstructionValidators,
+  outpatientVerifier,
+  outpatientRiskTiers,
+  EXAMPLE_outpatientApprovalPolicy,
+  inpatientEngine,
+  inpatientInstructionValidators,
+  inpatientVerifier,
+  inpatientRiskTiers,
+  EXAMPLE_inpatientApprovalPolicy,
+  emergencyEngine,
+  emergencyInstructionValidators,
+  emergencyVerifier,
+  emergencyRiskTiers,
+  EXAMPLE_emergencyApprovalPolicy,
+} from '@xhis/core/clinical';
+import {
   createOpsShell,
   createInMemorySandboxProvisioner,
   opsEngine,
@@ -57,71 +112,16 @@ import {
   EXAMPLE_opsApprovalPolicy,
 } from '@xhis/xguard';
 
-import { patientEngine } from '../packages/xhis-core/dist/instructions/patient/engine.js';
-import { patientInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/patient.js';
-import { patientVerifier } from '../packages/xhis-core/dist/agentic/verification/patient.js';
-import { patientRiskTiers } from '../packages/xhis-core/dist/agentic/risk/patient.js';
-import { EXAMPLE_patientApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/patient.js';
 
-import { bedEngine } from '../packages/xhis-core/dist/instructions/bed/engine.js';
-import { bedInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/bed.js';
-import { bedVerifier } from '../packages/xhis-core/dist/agentic/verification/bed.js';
-import { bedRiskTiers } from '../packages/xhis-core/dist/agentic/risk/bed.js';
-import { EXAMPLE_bedApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/bed.js';
 
-import { labEngine } from '../packages/xhis-core/dist/instructions/lab/engine.js';
-import { labInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/lab.js';
-import { labVerifier } from '../packages/xhis-core/dist/agentic/verification/lab.js';
-import { labRiskTiers } from '../packages/xhis-core/dist/agentic/risk/lab.js';
-import { EXAMPLE_labApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/lab.js';
 
-import { pharmacyEngine } from '../packages/xhis-core/dist/instructions/pharmacy/engine.js';
-import { pharmacyInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/pharmacy.js';
-import { pharmacyVerifier } from '../packages/xhis-core/dist/agentic/verification/pharmacy.js';
-import { pharmacyRiskTiers } from '../packages/xhis-core/dist/agentic/risk/pharmacy.js';
-import { EXAMPLE_pharmacyApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/pharmacy.js';
 
-import { schedulingEngine } from '../packages/xhis-core/dist/instructions/scheduling/engine.js';
-import { schedulingInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/scheduling.js';
-import { schedulingVerifier } from '../packages/xhis-core/dist/agentic/verification/scheduling.js';
-import { schedulingRiskTiers } from '../packages/xhis-core/dist/agentic/risk/scheduling.js';
-import { EXAMPLE_schedulingApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/scheduling.js';
 
-import { ledgerEngine } from '../packages/xhis-core/dist/instructions/ledger/engine.js';
-import { ledgerInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/ledger.js';
-import { ledgerVerifier } from '../packages/xhis-core/dist/agentic/verification/ledger.js';
-import { ledgerRiskTiers } from '../packages/xhis-core/dist/agentic/risk/ledger.js';
-import { EXAMPLE_ledgerApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/ledger.js';
 
-import { imagingEngine } from '../packages/xhis-core/dist/instructions/imaging/engine.js';
-import { imagingInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/imaging.js';
-import { imagingVerifier } from '../packages/xhis-core/dist/agentic/verification/imaging.js';
-import { imagingRiskTiers } from '../packages/xhis-core/dist/agentic/risk/imaging.js';
-import { EXAMPLE_imagingApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/imaging.js';
 
-import { nursingEngine } from '../packages/xhis-core/dist/instructions/nursing/engine.js';
-import { nursingInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/nursing.js';
-import { nursingVerifier } from '../packages/xhis-core/dist/agentic/verification/nursing.js';
-import { nursingRiskTiers } from '../packages/xhis-core/dist/agentic/risk/nursing.js';
-import { EXAMPLE_nursingApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/nursing.js';
 
-import { outpatientEngine } from '../packages/xhis-core/dist/instructions/outpatient/engine.js';
-import { outpatientInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/outpatient.js';
-import { outpatientVerifier } from '../packages/xhis-core/dist/agentic/verification/outpatient.js';
-import { outpatientRiskTiers } from '../packages/xhis-core/dist/agentic/risk/outpatient.js';
-import { EXAMPLE_outpatientApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/outpatient.js';
 
-import { inpatientEngine } from '../packages/xhis-core/dist/instructions/inpatient/engine.js';
-import { inpatientInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/inpatient.js';
-import { inpatientVerifier } from '../packages/xhis-core/dist/agentic/verification/inpatient.js';
-import { inpatientRiskTiers } from '../packages/xhis-core/dist/agentic/risk/inpatient.js';
-import { EXAMPLE_inpatientApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/inpatient.js';
 
-import { emergencyEngine } from '../packages/xhis-core/dist/instructions/emergency/engine.js';
-import { emergencyInstructionValidators } from '../packages/xhis-core/dist/agentic/validation/emergency.js';
-import { emergencyVerifier } from '../packages/xhis-core/dist/agentic/verification/emergency.js';
-import { emergencyRiskTiers } from '../packages/xhis-core/dist/agentic/risk/emergency.js';
-import { EXAMPLE_emergencyApprovalPolicy } from '../packages/xhis-core/dist/agentic/identity/emergency.js';
 
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 const ask = (question) => rl.question(question);

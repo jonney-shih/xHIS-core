@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./clinical": {
+      "types": "./dist/clinical.d.ts",
+      "default": "./dist/clinical.js"
     }
   },
   "scripts": {

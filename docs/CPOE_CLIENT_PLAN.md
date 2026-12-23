@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal, nothing built.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2-7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -93,8 +93,14 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
 
 ## Build order (each step independently mergeable, `verify` green)
 
-1. **Clinical export seam** (Decision 1b) + extend the architecture
-   guard so the new entry point is the *only* sanctioned path.
+1. ~~**Clinical export seam** (Decision 1b) + extend the architecture
+   guard so the new entry point is the *only* sanctioned path.~~
+   **Done:** `@xhis/core/clinical` (`src/clinical.ts`, re-exports only),
+   guarded by `tests/architecture/clinicalEntryPoint.guard.test.ts`;
+   `scripts/roleplay-cli.mjs` migrated off its `dist/` deep imports.
+   When `xhis-api` is created, add it to the guard's `CLINICAL_CONSUMERS`
+   and give it its own `coreBoundary.guard.test.ts` that allows exactly
+   `@xhis/core/clinical`.
 2. **`xhis-api` skeleton**: server, config, health check, in-memory
    shell wiring; extend the boundary guard so HTTP frameworks are
    allowed in this package but still banned in `xhis-core`.
