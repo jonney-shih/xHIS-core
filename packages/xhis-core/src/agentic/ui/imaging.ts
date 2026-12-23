@@ -38,6 +38,8 @@ function summarizeInstruction(instruction: ImagingInstruction): string {
       return `RecordStudyStored — ${instruction.studyId}`;
     case 'ReportStudy':
       return `ReportStudy — ${instruction.studyId}`;
+    case 'AmendStudyReport':
+      return `AmendStudyReport — ${instruction.studyId}`;
     case 'CancelStudy':
       return `CancelStudy — ${instruction.studyId}`;
   }

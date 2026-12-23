@@ -7,6 +7,7 @@ import type { InstructionValidatorRegistry } from './validator.js';
 type OrderStudy = Extract<ImagingInstruction, { kind: 'OrderStudy' }>;
 type RecordStudyStored = Extract<ImagingInstruction, { kind: 'RecordStudyStored' }>;
 type ReportStudy = Extract<ImagingInstruction, { kind: 'ReportStudy' }>;
+type AmendStudyReport = Extract<ImagingInstruction, { kind: 'AmendStudyReport' }>;
 type CancelStudy = Extract<ImagingInstruction, { kind: 'CancelStudy' }>;
 
 export function validateOrderStudy(candidate: unknown): Result<OrderStudy, readonly string[]> {
@@ -71,6 +72,26 @@ export function validateReportStudy(candidate: unknown): Result<ReportStudy, rea
   });
 }
 
+export function validateAmendStudyReport(candidate: unknown): Result<AmendStudyReport, readonly string[]> {
+  const c = candidate as Record<string, unknown>;
+  const issues: string[] = [];
+
+  if (!isNonEmptyString(c['studyId'])) issues.push("'studyId' must be a non-empty string");
+  if (!isNonEmptyString(c['reportText'])) issues.push("'reportText' must be a non-empty string");
+  if (!isIsoTimestamp(c['amendedAt'])) issues.push("'amendedAt' must be an ISO-8601 timestamp string");
+
+  if (issues.length > 0) {
+    return err(issues);
+  }
+
+  return ok({
+    kind: 'AmendStudyReport',
+    studyId: studyId(c['studyId'] as string),
+    reportText: c['reportText'] as string,
+    amendedAt: isoTimestamp(c['amendedAt'] as string),
+  });
+}
+
 function validateCancelStudy(candidate: unknown): Result<CancelStudy, readonly string[]> {
   const c = candidate as Record<string, unknown>;
   const issues: string[] = [];
@@ -98,5 +119,6 @@ export const imagingInstructionValidators = {
   OrderStudy: validateOrderStudy,
   RecordStudyStored: validateRecordStudyStored,
   ReportStudy: validateReportStudy,
+  AmendStudyReport: validateAmendStudyReport,
   CancelStudy: validateCancelStudy,
 } satisfies InstructionValidatorRegistry<ImagingInstruction>;

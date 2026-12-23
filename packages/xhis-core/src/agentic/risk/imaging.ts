@@ -33,7 +33,8 @@ import type { RiskTierRegistry } from './tiers.js';
  * clinical decision. `ReportStudy` has no such checkpoint — it *is* the
  * clinical decision, the same terminal-consequence shape
  * `ReportLabResult` and `DischargePatient` earn their own top tier for —
- * so it alone gets `'approval-required'`. Any new `ImagingInstruction`
+ * so it gets `'approval-required'` — as does `AmendStudyReport`, which
+ * rewrites that decision after a clinician may already have acted on it. Any new `ImagingInstruction`
  * variant added without a tier here fails to compile; see
  * `__typetests__/imaging.exhaustiveness.ts` for the proof.
  */
@@ -41,5 +42,6 @@ export const imagingRiskTiers = {
   OrderStudy: 'review-required',
   RecordStudyStored: 'review-required',
   ReportStudy: 'approval-required',
+  AmendStudyReport: 'approval-required',
   CancelStudy: 'review-required',
 } satisfies RiskTierRegistry<ImagingInstruction>;

@@ -90,7 +90,7 @@
 | **outpatient / CPOE** | 签到、SOAP 记录/定稿、下单（lab/imaging/pharmacy）、结案 | 没有取消/修改订单（计划文件已自述）；订单明细极简（pharmacy 只有 `medicationCode`）；没有套餐/常用医嘱、诊断（ICD）、处置、转诊、开立证明；没有医师签章/电子签名；SOAP 定稿后的修订/加注（addendum）机制。 | P0 |
 | **inpatient** | 病房指派、转病房、进度记录/定稿 | 没有入院评估、医嘱（住院医嘱与 CPOE 是两套）、会诊、手术/麻醉、护理记录、出院摘要；与 `bed` 刻意分离但没有串接。 | P0 |
 | **emergency** | 挂号、检伤、处置结果 | **没有找到 emergency → inpatient 或 outpatient 的串接**（integration 目录里没有对应文件）；没有留观、重大伤病、转院；检伤只有基本信息。 | P1 |
-| **imaging** | 下单、存档、报告、取消 | 没有 DICOM/PACS 对接、检查排程、造影剂过敏与肾功能检查、辐射剂量、危急发现通报、报告更正。`ReportStudy` 要求状态为 `performed`（`reportStudy.ts`），所以**很可能**有和 lab 修复前相同的问题（已出报告无法更正）；尚未验证，也未修复。 | P1 |
+| **imaging** | 下单、存档、报告、取消 | 没有 DICOM/PACS 对接、检查排程、造影剂过敏与肾功能检查、辐射剂量、危急发现通报、报告更正。~~报告更正~~ **已修复**：`ReportStudy` 只接受 `performed` 状态，已出报告无法更正（已用代码确认）；新增 `AmendStudyReport`，保留旧报告文字，见 `DETERMINISTIC_CORE_PATTERN.md` 末尾 "Resolved: imaging report amendment"。与 lab 不同，imaging 没有外部协议接入层，所以不存在"解析成功却被拒收"的路径，缺口只是能力缺失。仍未做：追加式附录（addendum）、更正通知。 | P1 |
 | **patient / bed** | 入出院、床位指派/释放 | 没有转床、隔离、清洁状态、预约入住；`bed` 的 `BedNotFound` 依赖外部先建好床位主档，主档维护不在系统内。 | P1 |
 | **scheduling** | 开刀房类预约、冲突检测 | 只检测冲突，**不求最佳排程**（类型文件自述）；没有资源（人员、设备）建模、门诊挂号、候补。 | P2 |
 | **ledger** | 借贷分录、反转 | 见 A9。没有批价、折扣、押金、自费/健保拆分、对账。 | P1 |
