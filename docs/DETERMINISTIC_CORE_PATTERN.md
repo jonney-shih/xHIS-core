@@ -3974,6 +3974,18 @@ Postgres instance, not inspected and assumed closed.
   continues to report as skipped there unless a developer deliberately
   points it at a disposable database — CI is what turns "optional, if you
   remember" into "always checked."
+- **The first attempt at this CI wiring pointed `XHIS_POSTGRES_TEST_URL`
+  at the service container's `postgres` superuser, and the RLS test
+  failed for real in CI despite passing locally.** Postgres superusers
+  always bypass row security — that rule has no override, not even
+  `FORCE ROW LEVEL SECURITY`, which only binds the table *owner*. The
+  fix (and the reason the local verification that preceded this PR used
+  a disposable `xhis_pgtest` role rather than the local install's own
+  superuser) is the same: the CI job now runs a setup step that creates
+  a plain, non-superuser `xhis_test_app` role and grants it rights on
+  the `public` schema, and `ensureSchema` runs as that role — so it owns
+  the tables it creates, with no superuser or ownership exemption left
+  for RLS to fall through.
 - **The pressure script deliberately stays out of `verify`/CI, on
   purpose, not by oversight.** Forking real OS processes has a
   time-and-flakiness cost a blocking CI gate shouldn't carry on every PR,
