@@ -28,6 +28,13 @@ const reportStudy: ImagingInstruction = {
   reportedAt: isoTimestamp('2026-07-22T01:00:00.000Z'),
 };
 
+const amendReport: ImagingInstruction = {
+  kind: 'AmendStudyReport',
+  studyId: studyId('study-1'),
+  reportText: 'Right apical pneumothorax.',
+  amendedAt: isoTimestamp('2026-07-22T08:00:00.000Z'),
+};
+
 function proposal(overrides: Partial<PlanProposal<ImagingInstruction>> = {}): PlanProposal<ImagingInstruction> {
   return {
     instructions: [orderStudy],
@@ -44,6 +51,13 @@ describe('imagingVerifier', () => {
     expect(imagingVerifier.verify(proposal())).toEqual({
       kind: 'needs-human-approval',
       reasons: ["sequence contains an instruction at risk tier 'review-required'"],
+    });
+  });
+
+  it('needs human approval for AmendStudyReport at the same top tier as ReportStudy', () => {
+    expect(imagingVerifier.verify(proposal({ instructions: [amendReport] }))).toEqual({
+      kind: 'needs-human-approval',
+      reasons: ["sequence contains an instruction at risk tier 'approval-required'"],
     });
   });
 

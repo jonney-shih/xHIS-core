@@ -1,4 +1,4 @@
-import { validateOrderStudy, validateRecordStudyStored, validateReportStudy } from '../imaging.js';
+import { validateOrderStudy, validateRecordStudyStored, validateReportStudy, validateAmendStudyReport } from '../imaging.js';
 import type { ImagingInstruction } from '../../../instructions/imaging/types.js';
 import type { InstructionValidatorRegistry } from '../validator.js';
 
@@ -12,6 +12,7 @@ const incomplete = {
   OrderStudy: validateOrderStudy,
   RecordStudyStored: validateRecordStudyStored,
   ReportStudy: validateReportStudy,
+  AmendStudyReport: validateAmendStudyReport,
   // @ts-expect-error - CancelStudy intentionally omitted to prove the registry is total
 } satisfies InstructionValidatorRegistry<ImagingInstruction>;
 

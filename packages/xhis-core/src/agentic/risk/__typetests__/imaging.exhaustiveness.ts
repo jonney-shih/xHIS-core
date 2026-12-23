@@ -10,6 +10,7 @@ const incomplete = {
   OrderStudy: 'review-required',
   RecordStudyStored: 'review-required',
   ReportStudy: 'approval-required',
+  AmendStudyReport: 'approval-required',
   // @ts-expect-error - CancelStudy intentionally omitted to prove the registry is total
 } satisfies RiskTierRegistry<ImagingInstruction>;
 

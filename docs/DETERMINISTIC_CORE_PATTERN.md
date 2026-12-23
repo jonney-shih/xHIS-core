@@ -4352,3 +4352,33 @@ order's result.
   validator, the verifier tier, the external adapter (applied,
   duplicate, store-behind, out-of-order), and FHIR parsing and
   end-to-end ingestion of final then corrected.
+
+## Resolved: imaging report amendment (`AmendStudyReport`)
+
+The same gap "Resolved: lab result amendment" closed for lab, confirmed
+in imaging by reading `reportStudyHandler`: it only accepts a `performed`
+study, so a `reported` study could never take a corrected report (the
+error it returns, `StudyNotPerformed`, is also a misleading name for that
+case, left as is). Unlike lab there is no external imaging ingestion path
+yet, so nothing is parsed successfully and then rejected; this is a
+missing capability, not a hidden defect.
+
+- **Same design as `AmendLabResult`.** A separate `AmendStudyReport`
+  instruction at `approval-required` (a rewritten report can change a
+  decision already made on the old one). `StudyRecord.reportText` is
+  always the current report, `reportedAt` stays the original signing time,
+  and `reportAmendments` keeps one `{ previousReportText, amendedAt }` per
+  amendment, oldest first. `StudyReportAmended` carries `previousReportText`.
+- **Refused unless the study is `reported`** (`StudyNotReported`), and
+  refused when the text equals the current report (`StudyReportUnchanged`),
+  so a redelivered amendment can never append a duplicate history entry.
+- **It replaces the report; it is not an addendum.** A radiology addendum
+  appends to a signed report instead of replacing it. That is a different
+  act and is not modeled; the type file previously listed it as out of
+  scope and still does, now naming what was built instead.
+- **Not done.** No notification to a clinician who read the old report, no
+  reason code, no DICOM/HL7/FHIR imaging report ingestion.
+- **Proven.** 12 new tests: handler (history, repeated amendments,
+  immutability, not-found, ordered/performed/cancelled, unchanged,
+  engine dispatch with `ReportStudy` still refusing a reported study),
+  the validator, and the verifier tier.
