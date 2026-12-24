@@ -1,4 +1,10 @@
-import { createInMemoryShell, type ImperativeShell } from '@xhis/core';
+import {
+  createInMemoryIdentityProvider,
+  createInMemoryShell,
+  type Identity,
+  type IdentityProvider,
+  type ImperativeShell,
+} from '@xhis/core';
 import type {
   HumanActionAuditRecord,
   OutpatientContext,
@@ -21,12 +27,16 @@ export type OutpatientShell = ImperativeShell<
  */
 export interface ApiServices {
   readonly outpatientShell: OutpatientShell;
+  /** Who holds which roles. Authentication says who the caller is; this
+   * says what they may be. */
+  readonly identityProvider: IdentityProvider;
 }
 
 /** Non-durable: state vanishes with the process. For tests and local runs
  * only -- a real deployment composes `@xhis/postgres-shell` instead. */
-export function createInMemoryServices(): ApiServices {
+export function createInMemoryServices(identities: readonly Identity[] = []): ApiServices {
   return {
+    identityProvider: createInMemoryIdentityProvider(identities),
     outpatientShell: createInMemoryShell<
       OutpatientContext,
       OutpatientInstruction,

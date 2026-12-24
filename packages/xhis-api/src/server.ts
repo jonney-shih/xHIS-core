@@ -15,7 +15,11 @@ async function main(): Promise<void> {
     return;
   }
 
-  const app = buildApp({ services: createInMemoryServices(), logger: { level: config.value.logLevel } });
+  const app = buildApp({
+    services: createInMemoryServices(config.value.devIdentities),
+    auth: { secret: config.value.authSecret },
+    logger: { level: config.value.logLevel },
+  });
 
   const shutdown = (): void => {
     void app.close().then(() => process.exit(0));

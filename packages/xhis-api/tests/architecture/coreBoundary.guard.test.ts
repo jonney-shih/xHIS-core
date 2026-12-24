@@ -31,6 +31,10 @@ const BANNED: readonly { readonly label: string; readonly pattern: RegExp }[] = 
   { label: 'a React import', pattern: /from\s+['"]react(-dom)?['"]/ },
   { label: 'a DOM document API call', pattern: /\bdocument\.\w/ },
   { label: 'a DOM window API call', pattern: /\bwindow\.\w/ },
+  // The actor is whoever the verified token says -- `request.actorId`. Taking
+  // it from anything a caller can set would let them act as someone else.
+  { label: 'an actor id read from the request body, query or params', pattern: /request\.(body|query|params)\b[^;\n]*actor/i },
+  { label: "an actor id read from a header other than 'authorization'", pattern: /headers\[?\.?['"]?x-actor/i },
 ];
 
 function collectSourceFiles(dir: string): string[] {
@@ -64,5 +68,9 @@ describe('xhis-api boundary guard', () => {
     expect(deep!.pattern.test("import x from '@xhis/core/clinical';")).toBe(false);
     expect(relative!.pattern.test("import x from '../../xhis-core/src/index.js';")).toBe(true);
     expect(driver!.pattern.test("import { Pool } from 'pg';")).toBe(true);
+    const fromBody = BANNED.find((b) => b.label.startsWith('an actor id read from the request body'))!;
+    expect(fromBody.pattern.test('const actor = request.body.actorId;')).toBe(true);
+    expect(fromBody.pattern.test('const who = request.query.actor;')).toBe(true);
+    expect(fromBody.pattern.test('const who = request.actorId;')).toBe(false);
   });
 });

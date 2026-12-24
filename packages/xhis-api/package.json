@@ -20,6 +20,7 @@
     "prebuild": "npm run build --workspace=@xhis/core",
     "build": "tsc",
     "start": "node dist/server.js",
+    "mint-token": "node dist/mintToken.js",
     "pretypecheck": "npm run build --workspace=@xhis/core",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.typecheck.json",
     "pretest": "npm run build --workspace=@xhis/core",

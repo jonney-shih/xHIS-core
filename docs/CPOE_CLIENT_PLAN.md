@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, step 2 (`xhis-api` skeleton) done, steps 3-7 not started.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, steps 4-7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -114,7 +114,16 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    `@xhis/core` and `@xhis/core/clinical` and bans DB drivers and client
    code; `hybridArchitectureBoundary.guard.test.ts` still bans `fastify`
    under `xhis-core/src`. No domain routes and no authentication yet.
-3. **Read endpoints** over `readLatest()`; contract tests.
+3. ~~**Read endpoints** over `readLatest()`; contract tests.~~
+   **Done, behind a stub auth** (built first, so no endpoint ever existed
+   unauthenticated): `GET /whoami`, `GET /encounters`, `GET /encounters/:id`.
+   Stub token `xhis1.<payload>.<HMAC-SHA256>`, actor taken only from the
+   verified token (guard-enforced), reads need a known identity with at least
+   one role (else 403), unknown query parameters are a 400 (Fastify's default
+   would silently strip them), reads logged with actor + resource. See
+   `packages/xhis-api/README.md`. Not done: real SSO, a need-to-know policy
+   (which role may read which encounter), a real access audit, the order
+   status after relay, and anything durable (in-memory shell).
 4. **`POST …/orders`** end to end against Postgres (reuse the
    `postgresShellIntegration` test support), including the stale-commit
    and unauthorized paths.

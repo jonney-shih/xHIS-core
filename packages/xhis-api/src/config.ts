@@ -1,4 +1,4 @@
-import { err, ok, type Result } from '@xhis/core';
+import { err, ok, type Identity, type Result } from '@xhis/core';
 
 export interface ApiConfig {
   /** Loopback by default: exposing the API on a network interface is an
@@ -6,7 +6,15 @@ export interface ApiConfig {
   readonly host: string;
   readonly port: number;
   readonly logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+  /** Signs and verifies the stub session tokens. Required, never defaulted:
+   * a default secret would be a credential everyone knows. */
+  readonly authSecret: string;
+  /** DEV ONLY: identities for the in-memory identity provider. Real
+   * deployments resolve roles through `@xhis/ldap-identity` instead. */
+  readonly devIdentities: readonly Identity[];
 }
+
+const MIN_SECRET_LENGTH = 32;
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
@@ -33,8 +41,43 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     issues.push(`'XHIS_API_LOG_LEVEL' must be one of ${LOG_LEVELS.join(', ')}, got '${rawLevel}'`);
   }
 
+  const authSecret = env['XHIS_API_AUTH_SECRET'] ?? '';
+  if (authSecret.length < MIN_SECRET_LENGTH) {
+    issues.push(`'XHIS_API_AUTH_SECRET' is required and must be at least ${MIN_SECRET_LENGTH} characters`);
+  }
+
+  const devIdentities = parseDevIdentities(env['XHIS_API_DEV_IDENTITIES'], issues);
+
   if (issues.length > 0 || logLevel === undefined) {
     return err(issues);
   }
-  return ok({ host, port, logLevel });
+  return ok({ host, port, logLevel, authSecret, devIdentities });
+}
+
+function parseDevIdentities(raw: string | undefined, issues: string[]): readonly Identity[] {
+  if (raw === undefined || raw === '') return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    issues.push("'XHIS_API_DEV_IDENTITIES' must be valid JSON");
+    return [];
+  }
+  const valid =
+    Array.isArray(parsed) &&
+    parsed.every(
+      (item) =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as Identity).id === 'string' &&
+        (item as Identity).id.length > 0 &&
+        typeof (item as Identity).displayName === 'string' &&
+        Array.isArray((item as Identity).roles) &&
+        (item as Identity).roles.every((role) => typeof role === 'string'),
+    );
+  if (!valid) {
+    issues.push("'XHIS_API_DEV_IDENTITIES' must be a JSON array of { id, displayName, roles: string[] }");
+    return [];
+  }
+  return parsed as Identity[];
 }

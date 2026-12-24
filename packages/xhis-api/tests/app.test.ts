@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { createInMemoryServices, type ApiServices } from '../src/services.js';
+import { SECRET } from './support.js';
 
 describe('buildApp', () => {
   it('GET /healthz is 200 and touches no state', async () => {
-    const app = buildApp({ services: createInMemoryServices() });
+    const app = buildApp({ services: createInMemoryServices(), auth: { secret: SECRET } });
     const response = await app.inject({ method: 'GET', url: '/healthz' });
 
     expect(response.statusCode).toBe(200);
@@ -13,7 +14,7 @@ describe('buildApp', () => {
   });
 
   it('GET /readyz is 200 when the shell can be read', async () => {
-    const app = buildApp({ services: createInMemoryServices() });
+    const app = buildApp({ services: createInMemoryServices(), auth: { secret: SECRET } });
     const response = await app.inject({ method: 'GET', url: '/readyz' });
 
     expect(response.statusCode).toBe(200);
@@ -23,12 +24,13 @@ describe('buildApp', () => {
 
   it('GET /readyz is 503 when the shell cannot be read, without leaking why', async () => {
     const services: ApiServices = {
+      ...createInMemoryServices(),
       outpatientShell: {
         ...createInMemoryServices().outpatientShell,
         readLatest: () => Promise.reject(new Error('connect ECONNREFUSED 10.0.0.5:5432 password=hunter2')),
       },
     };
-    const app = buildApp({ services });
+    const app = buildApp({ services, auth: { secret: SECRET } });
     const response = await app.inject({ method: 'GET', url: '/readyz' });
 
     expect(response.statusCode).toBe(503);
@@ -38,7 +40,7 @@ describe('buildApp', () => {
   });
 
   it('an unknown route is a 404 with a stable code, not framework text', async () => {
-    const app = buildApp({ services: createInMemoryServices() });
+    const app = buildApp({ services: createInMemoryServices(), auth: { secret: SECRET } });
     const response = await app.inject({ method: 'GET', url: '/nope' });
 
     expect(response.statusCode).toBe(404);
@@ -47,7 +49,7 @@ describe('buildApp', () => {
   });
 
   it('an unhandled error is a 500 whose body never contains the error message', async () => {
-    const app = buildApp({ services: createInMemoryServices() });
+    const app = buildApp({ services: createInMemoryServices(), auth: { secret: SECRET } });
     app.get('/boom', () => {
       throw new Error('secret internal detail');
     });
@@ -60,7 +62,7 @@ describe('buildApp', () => {
   });
 
   it('a malformed JSON body is a 400 with a stable code', async () => {
-    const app = buildApp({ services: createInMemoryServices() });
+    const app = buildApp({ services: createInMemoryServices(), auth: { secret: SECRET } });
     app.post('/echo', (request) => request.body);
     const response = await app.inject({
       method: 'POST',
