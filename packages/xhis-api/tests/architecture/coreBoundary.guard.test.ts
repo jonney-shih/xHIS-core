@@ -68,6 +68,8 @@ describe('xhis-api boundary guard', () => {
     expect(deep!.pattern.test("import x from '@xhis/core/clinical';")).toBe(false);
     expect(relative!.pattern.test("import x from '../../xhis-core/src/index.js';")).toBe(true);
     expect(driver!.pattern.test("import { Pool } from 'pg';")).toBe(true);
+    // Persistence goes through the shell package, which is allowed; the driver behind it is not.
+    expect(driver!.pattern.test("import { createPostgresShellHandle } from '@xhis/postgres-shell';")).toBe(false);
     const fromBody = BANNED.find((b) => b.label.startsWith('an actor id read from the request body'))!;
     expect(fromBody.pattern.test('const actor = request.body.actorId;')).toBe(true);
     expect(fromBody.pattern.test('const who = request.query.actor;')).toBe(true);

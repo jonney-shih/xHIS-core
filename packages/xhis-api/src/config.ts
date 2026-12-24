@@ -12,6 +12,9 @@ export interface ApiConfig {
   /** DEV ONLY: identities for the in-memory identity provider. Real
    * deployments resolve roles through `@xhis/ldap-identity` instead. */
   readonly devIdentities: readonly Identity[];
+  /** Absent: an in-memory shell (nothing survives a restart). Present: a
+   * real Postgres shell. Never logged -- it may carry a password. */
+  readonly postgres?: { readonly connectionString: string; readonly tenantId: string };
 }
 
 const MIN_SECRET_LENGTH = 32;
@@ -48,10 +51,21 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
 
   const devIdentities = parseDevIdentities(env['XHIS_API_DEV_IDENTITIES'], issues);
 
+  const postgresUrl = env['XHIS_POSTGRES_URL'];
+  const tenantId = env['XHIS_API_TENANT_ID'];
+  let postgres: ApiConfig['postgres'];
+  if (postgresUrl !== undefined && postgresUrl !== '') {
+    if (tenantId === undefined || tenantId.length === 0 || tenantId.length > 128) {
+      issues.push("'XHIS_API_TENANT_ID' (1-128 characters) is required when 'XHIS_POSTGRES_URL' is set");
+    } else {
+      postgres = { connectionString: postgresUrl, tenantId };
+    }
+  }
+
   if (issues.length > 0 || logLevel === undefined) {
     return err(issues);
   }
-  return ok({ host, port, logLevel, authSecret, devIdentities });
+  return ok({ host, port, logLevel, authSecret, devIdentities, ...(postgres && { postgres }) });
 }
 
 function parseDevIdentities(raw: string | undefined, issues: string[]): readonly Identity[] {

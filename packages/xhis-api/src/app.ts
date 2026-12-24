@@ -2,15 +2,15 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 import { createAuthenticator } from './auth/authenticator.js';
 import { requireKnownCaller } from './auth/caller.js';
 import { registerEncounterRoutes } from './routes/encounters.js';
+import { registerOrderRoutes } from './routes/orders.js';
 import type { ApiServices } from './services.js';
 
 export interface BuildAppOptions {
   readonly services: ApiServices;
-  readonly auth: {
-    readonly secret: string;
-    /** Whole seconds since the epoch; defaults to the wall clock. */
-    readonly now?: () => number;
-  };
+  readonly auth: { readonly secret: string };
+  /** The one clock the API reads: token expiry and the timestamps it
+   * stamps onto clinical records. Injectable so both are testable. */
+  readonly clock?: () => Date;
   readonly logger?: FastifyServerOptions['logger'];
 }
 
@@ -23,9 +23,13 @@ export interface BuildAppOptions {
  */
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const { services } = options;
-  const now = options.auth.now ?? (() => Math.floor(Date.now() / 1000));
+  const clock = options.clock ?? (() => new Date());
+  const now = (): number => Math.floor(clock().getTime() / 1000);
   const app = Fastify({
     logger: options.logger ?? false,
+    // Orders are small; a cap keeps a hostile or broken client from
+    // making the server buffer megabytes.
+    bodyLimit: 16 * 1024,
     // Fastify's default strips unknown query parameters instead of
     // rejecting them, so a typo such as `?statuss=completed` would quietly
     // return everything while the caller believes a filter applied. Refuse.
@@ -46,6 +50,14 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     if (statusCode >= 500) {
       request.log.error({ err: error }, 'unhandled error');
       return reply.status(500).send({ error: { code: 'internal_error' } });
+    }
+    // Schema failures say which field and why (ajv's own message, which
+    // never echoes the offending value), so a screen can show the user what
+    // to fix. Malformed JSON and other 4xx stay a bare code.
+    const validation = (error as { validation?: readonly { instancePath?: string; message?: string }[] }).validation;
+    if (validation) {
+      const issues = validation.map((v) => ({ path: v.instancePath ?? '', message: v.message ?? 'invalid' }));
+      return reply.status(400).send({ error: { code: 'bad_request', issues } });
     }
     return reply.status(statusCode).send({ error: { code: 'bad_request' } });
   });
@@ -96,6 +108,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     clinicalScope.addHook('onRequest', createAuthenticator({ secret: options.auth.secret, now }));
     clinicalScope.addHook('onRequest', requireKnownCaller(services, now));
     registerEncounterRoutes(clinicalScope, services);
+    registerOrderRoutes(clinicalScope, services, clock);
   });
 
   return app;

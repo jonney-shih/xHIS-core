@@ -15,6 +15,8 @@ this to a network or put real patient data behind it.**
 | `XHIS_API_PORT` | `3000` | |
 | `XHIS_API_LOG_LEVEL` | `info` | `fatal` ... `trace`, `silent` |
 | `XHIS_API_DEV_IDENTITIES` | none | DEV ONLY. JSON `[{ "id", "displayName", "roles": [] }]` for the in-memory identity provider. |
+| `XHIS_POSTGRES_URL` | none (in-memory shell) | Connection string for `@xhis/postgres-shell`. Setting it requires `XHIS_API_TENANT_ID`. Never logged or echoed in errors. |
+| `XHIS_API_TENANT_ID` | none | 1-128 chars; the tenant every row is scoped to. Required with `XHIS_POSTGRES_URL`. |
 
 Bad configuration is reported in full and the process exits 1 before listening.
 
@@ -27,6 +29,23 @@ Bad configuration is reported in full and the process exits 1 before listening.
 | `GET /whoami` | token | the actor and roles the server resolved from the token |
 | `GET /encounters?status=&limit=&offset=` | token + a known identity holding at least one role | newest check-in first; unknown query parameters are a 400 |
 | `GET /encounters/:id` | same | the encounter with its SOAP notes and CPOE orders |
+| `POST /encounters/:id/orders` | same, plus a role the approval policy lets place orders | place a lab / imaging / pharmacy order |
+
+`POST /encounters/:id/orders` takes `{ "orderId", "detail": { "orderType": "lab", "testCode" } | { "orderType": "imaging", "modality" } | { "orderType": "pharmacy", "medicationCode" } }`.
+Nothing else is accepted: the encounter comes from the path, the actor from the
+token and the time from the server, so a body carrying `actorId`, `placedAt` or
+`encounterId` is a 400. Bodies over 16 KiB are a 413.
+
+| Outcome | Status | Body |
+|---|---|---|
+| placed | 201 | `{ "outcome": "placed", "order": {...} }` |
+| same `orderId`, same content (a retry) | 200 | `{ "outcome": "already-placed", "order": {...} }` |
+| role not allowed to order | 403 | `forbidden` (the attempt is audited, nothing is committed) |
+| unknown encounter | 404 | `order_rejected`, `reason: "EncounterNotFound"` |
+| encounter not checked in | 409 | `order_rejected`, `reason: "EncounterNotCheckedIn"` |
+| same `orderId`, different content or encounter | 409 | `order_id_reused` |
+| lost an optimistic-concurrency race | 409 | `conflict` (safe to retry) |
+| invalid body | 400 | `bad_request` with `issues: [{ path, message }]` |
 
 Errors are always `{ "error": { "code": ... } }` with a stable code
 (`unauthenticated` 401, `forbidden` 403, `not_found` 404, `bad_request` 400,
@@ -51,7 +70,11 @@ npm run --silent mint-token --workspace=@xhis/api -- dr-lin 3600
 
 ## What it does not do yet
 
-No write endpoints, no durable storage (the shell is in-memory, so a restart
-loses everything and the list is empty until step 4 wires `@xhis/postgres-shell`),
-no real SSO/session management, no need-to-know policy beyond "a known identity
+No order cancel/amend, no order status after relay (the outbox relays are not
+run by this service). Durable storage exists (`XHIS_POSTGRES_URL`) but **its path
+through this API is untested in the build environment** — only the in-memory
+shell was exercised, so run it against a real database before relying on it.
+The approval policy is the `EXAMPLE_` placeholder, not a real one. Identities
+still come from `XHIS_API_DEV_IDENTITIES` (the LDAP provider is not wired in).
+No real SSO/session management, no need-to-know policy beyond "a known identity
 with a role", and no access audit beyond a structured log line per read.

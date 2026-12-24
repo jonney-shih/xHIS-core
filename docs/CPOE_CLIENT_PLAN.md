@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, steps 4-7 not started.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, steps 5-7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -124,9 +124,28 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    `packages/xhis-api/README.md`. Not done: real SSO, a need-to-know policy
    (which role may read which encounter), a real access audit, the order
    status after relay, and anything durable (in-memory shell).
-4. **`POST …/orders`** end to end against Postgres (reuse the
+4. ~~**`POST …/orders`** end to end against Postgres (reuse the
    `postgresShellIntegration` test support), including the stale-commit
-   and unauthorized paths.
+   and unauthorized paths.~~
+   **Done, but only the in-memory path is verified.** `POST /encounters/:id/orders`
+   (lab / imaging / pharmacy detail): encounter id from the path only, actor
+   from the verified token only, `placedAt` stamped by the server clock; a body
+   that tries to set `actorId`, `placedAt`, `encounterId` or `kind` is a 400.
+   Runs `resolveActorForInstructions` then `actHuman`, so an unauthorized role
+   is a 403 with the attempt audited and nothing committed, and a domain
+   rejection is reported verbatim (404 `EncounterNotFound`, 409
+   `EncounterNotCheckedIn`). Retries are safe: same `orderId` + same content is
+   200 `already-placed` with no second commit; same `orderId` with different
+   content or encounter is 409 `order_id_reused`; a lost optimistic-concurrency
+   race is 409 `conflict`; any other storage failure is a bare 500. Setting
+   `XHIS_POSTGRES_URL` + `XHIS_API_TENANT_ID` selects `@xhis/postgres-shell`
+   (via the new `createPostgresShellHandle`); otherwise the in-memory shell is
+   used and the server warns on stderr. **Not verified here: the Postgres path
+   itself** (no database in the build environment) — run
+   `postgresShellIntegration` and a manual order against a real database
+   before relying on it. **The approval policy is the `EXAMPLE_` placeholder**
+   (it lets a charge nurse place orders), not a real one. Not done: order
+   status after relay, cancel/amend, identities from LDAP.
 5. **`xhis-client` skeleton + first screen:** pick a checked-in
    encounter → compose a lab order → submit → show committed/rejected
    and, later, relayed status. Lab first (smallest payload: `testCode`).

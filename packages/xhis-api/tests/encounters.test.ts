@@ -84,16 +84,16 @@ describe('GET /encounters', () => {
       const response = await app.inject({ url: `/encounters?${query}`, headers: asPhysician });
 
       expect(response.statusCode).toBe(400);
-      expect(response.json()).toEqual({ error: { code: 'bad_request' } });
+      expect(response.json().error.code).toBe('bad_request');
       await app.close();
     },
   );
 
   it('reflects the latest committed state, not a cached copy', async () => {
-    const { app, services } = await makeApp({ context });
+    const { app, shell } = await makeApp({ context });
     expect((await app.inject({ url: '/encounters', headers: asPhysician })).json().total).toBe(2);
 
-    await services.outpatientShell.commit({ ...context, encounters: {} }, []);
+    await shell.commit({ ...context, encounters: {} }, []);
     expect((await app.inject({ url: '/encounters', headers: asPhysician })).json().total).toBe(0);
     await app.close();
   });

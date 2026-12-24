@@ -6,6 +6,7 @@
   "description": "xHIS-api: the thin server-side HTTP adapter over @xhis/core's clinical domains (docs/CPOE_CLIENT_PLAN.md). No domain logic of its own: it authenticates, translates requests into instructions, and hands them to actHuman()/act(). The only package allowed to import @xhis/core/clinical.",
   "dependencies": {
     "@xhis/core": "^0.1.0",
+    "@xhis/postgres-shell": "^0.1.0",
     "fastify": "^5.12.10"
   },
   "main": "./dist/index.js",
@@ -17,13 +18,13 @@
     }
   },
   "scripts": {
-    "prebuild": "npm run build --workspace=@xhis/core",
+    "prebuild": "npm run build --workspace=@xhis/core && npm run build --workspace=@xhis/postgres-shell",
     "build": "tsc",
     "start": "node dist/server.js",
     "mint-token": "node dist/mintToken.js",
-    "pretypecheck": "npm run build --workspace=@xhis/core",
+    "pretypecheck": "npm run build --workspace=@xhis/core && npm run build --workspace=@xhis/postgres-shell",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.typecheck.json",
-    "pretest": "npm run build --workspace=@xhis/core",
+    "pretest": "npm run build --workspace=@xhis/core && npm run build --workspace=@xhis/postgres-shell",
     "test": "vitest run"
   }
 }

@@ -1,11 +1,13 @@
 import { loadConfig } from './config.js';
 import { buildApp } from './app.js';
+import { createPostgresServices } from './postgresServices.js';
 import { createInMemoryServices } from './services.js';
 
 /**
- * The only module that reads `process.env` or opens a port. Today it
- * composes the in-memory services, so nothing survives a restart; wiring
- * `@xhis/postgres-shell` here is `docs/CPOE_CLIENT_PLAN.md` step 4.
+ * The only module that reads `process.env` or opens a port, and the
+ * composition root: with `XHIS_POSTGRES_URL` it wires the durable
+ * `@xhis/postgres-shell`, otherwise an in-memory shell that forgets
+ * everything on restart (and says so on stderr).
  */
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
@@ -15,14 +17,25 @@ async function main(): Promise<void> {
     return;
   }
 
+  const { postgres, devIdentities } = config.value;
+  const services = postgres
+    ? await createPostgresServices({ ...postgres, identities: devIdentities })
+    : createInMemoryServices(devIdentities);
+  if (!postgres) {
+    process.stderr.write('warning: XHIS_POSTGRES_URL is not set; using an in-memory shell, nothing will be saved\n');
+  }
+
   const app = buildApp({
-    services: createInMemoryServices(config.value.devIdentities),
+    services,
     auth: { secret: config.value.authSecret },
     logger: { level: config.value.logLevel },
   });
 
   const shutdown = (): void => {
-    void app.close().then(() => process.exit(0));
+    void app
+      .close()
+      .then(() => services.close())
+      .then(() => process.exit(0));
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

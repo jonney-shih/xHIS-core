@@ -51,4 +51,31 @@ describe('loadConfig', () => {
     if (result.ok) throw new Error('expected failure');
     expect(result.error).toHaveLength(3);
   });
+
+  describe('postgres persistence', () => {
+    const base = { XHIS_API_AUTH_SECRET: SECRET };
+
+    it('is off unless XHIS_POSTGRES_URL is set', () => {
+      expect(loadConfig(base)).toMatchObject({ ok: true });
+      expect(JSON.stringify(loadConfig(base))).not.toContain('postgres');
+    });
+
+    it('requires a tenant id when a URL is given', () => {
+      const result = loadConfig({ ...base, XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis' });
+      expect(result.ok).toBe(false);
+    });
+
+    it('accepts a URL with a tenant id', () => {
+      expect(loadConfig({ ...base, XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis', XHIS_API_TENANT_ID: 'hospital-a' })).toMatchObject({
+        ok: true,
+        value: { postgres: { connectionString: 'postgres://u:pw@db/xhis', tenantId: 'hospital-a' } },
+      });
+    });
+
+    it('rejects an over-long tenant id, and never echoes the connection string in an error', () => {
+      const result = loadConfig({ ...base, XHIS_POSTGRES_URL: 'postgres://u:topsecret@db/xhis', XHIS_API_TENANT_ID: 'x'.repeat(129) });
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain('topsecret');
+    });
+  });
 });
