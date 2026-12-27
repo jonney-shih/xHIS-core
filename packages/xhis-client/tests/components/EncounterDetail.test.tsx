@@ -1,0 +1,167 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { PlaceOrderSuccess } from '../../src/api/types.js';
+import { EncounterDetail } from '../../src/components/EncounterDetail.js';
+import { bad, COMPLETED, deferred, detailOf, ENCOUNTER, fakeApi, labOrder, ok } from '../support.js';
+
+describe('EncounterDetail', () => {
+  it('lists the orders the server holds', async () => {
+    const api = fakeApi({ getEncounter: vi.fn(async () => ok(detailOf(ENCOUNTER, [labOrder('o1', 'CBC'), labOrder('o2', 'K')]))) });
+    render(<EncounterDetail api={api} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+    expect(await screen.findByText(/檢驗\s+CBC/)).toBeTruthy();
+    expect(screen.getByText(/檢驗\s+K/)).toBeTruthy();
+  });
+
+  it('a new order appears only because the encounter was re-read after the server confirmed it', async () => {
+    const getEncounter = vi
+      .fn()
+      .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [])))
+      .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [labOrder('server-id', 'FROM-SERVER')])));
+    // The placeOrder answer deliberately differs from what the re-read returns: the list shows the re-read.
+    const placeOrder = vi.fn(async () => ok<PlaceOrderSuccess>({ outcome: 'placed', order: labOrder('server-id', 'FROM-SERVER') }));
+    render(<EncounterDetail api={fakeApi({ getEncounter, placeOrder })} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+    await screen.findByText('尚無醫令。');
+    fireEvent.change(screen.getByLabelText('檢驗代碼'), { target: { value: 'FROM-SERVER' } });
+    fireEvent.submit(screen.getByRole('form'));
+
+    await waitFor(() => expect(getEncounter).toHaveBeenCalledTimes(2));
+    expect((await screen.findAllByText(/檢驗\s+FROM-SERVER/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText('尚無醫令。')).toBeNull();
+  });
+
+  it('a rejected order does not trigger a re-read and does not appear in the list', async () => {
+    const getEncounter = vi.fn(async () => ok(detailOf(ENCOUNTER, [])));
+    const placeOrder = vi.fn(async () => bad({ kind: 'order_rejected', reason: 'EncounterNotCheckedIn' }));
+    render(<EncounterDetail api={fakeApi({ getEncounter, placeOrder })} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+    await screen.findByText('尚無醫令。');
+    fireEvent.change(screen.getByLabelText('檢驗代碼'), { target: { value: 'CBC' } });
+    fireEvent.submit(screen.getByRole('form'));
+
+    await screen.findByRole('alert');
+    expect(getEncounter).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('尚無醫令。')).toBeTruthy();
+  });
+
+  it('offers no order form for a completed encounter', async () => {
+    const api = fakeApi({ getEncounter: vi.fn(async () => ok(detailOf(COMPLETED))) });
+    render(<EncounterDetail api={api} encounterId="e2" onSessionEnded={vi.fn()} />);
+
+    expect(await screen.findByText('這筆就診已完成，無法再開立醫令。')).toBeTruthy();
+    expect(screen.queryByRole('form')).toBeNull();
+  });
+
+  it('shows a load failure and offers no form', async () => {
+    const api = fakeApi({ getEncounter: vi.fn(async () => bad({ kind: 'not_found' })) });
+    render(<EncounterDetail api={api} encounterId="nope" onSessionEnded={vi.fn()} />);
+
+    expect((await screen.findByRole('alert')).textContent).toBe('找不到這筆資料。');
+    expect(screen.queryByRole('form')).toBeNull();
+  });
+
+  it('reports an invalid session once', async () => {
+    const onSessionEnded = vi.fn();
+    const api = fakeApi({ getEncounter: vi.fn(async () => bad({ kind: 'unauthenticated' })) });
+    render(<EncounterDetail api={api} encounterId="e1" onSessionEnded={onSessionEnded} />);
+
+    await waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
+  });
+
+  describe('the re-read that follows a confirmed order', () => {
+    function setup(reread: ReturnType<typeof getEncounterSecond>) {
+      const getEncounter = vi.fn().mockResolvedValueOnce(ok(detailOf(ENCOUNTER, []))).mockReturnValueOnce(reread);
+      const placeOrder = vi.fn(async () => ok<PlaceOrderSuccess>({ outcome: 'placed', order: labOrder('o1', 'CBC') }));
+      render(<EncounterDetail api={fakeApi({ getEncounter, placeOrder })} encounterId="e1" onSessionEnded={vi.fn()} />);
+      return { getEncounter };
+    }
+    const getEncounterSecond = () => new Promise<ReturnType<typeof ok<ReturnType<typeof detailOf>>> | ReturnType<typeof bad>>(() => undefined);
+
+    async function placeCbc() {
+      await screen.findByText('尚無醫令。');
+      const input = screen.getByLabelText('檢驗代碼');
+      fireEvent.change(input, { target: { value: 'CBC' } });
+      fireEvent.submit(screen.getByRole('form'));
+      expect((await screen.findByRole('status')).textContent).toContain('已開立：檢驗');
+      return input;
+    }
+
+    it('keeps the confirmation and the very same form on screen while the encounter is re-read', async () => {
+      const reread = deferred<ReturnType<typeof ok<ReturnType<typeof detailOf>>>>();
+      const { getEncounter } = setup(reread.promise as never);
+
+      const input = await placeCbc();
+
+      // The re-read is issued by an effect that runs after the confirmation is committed, so wait for it;
+      // from then on it is held in flight by the test and nothing below depends on timing.
+      await waitFor(() => expect(getEncounter).toHaveBeenCalledTimes(2));
+      expect(screen.getByRole('status').textContent).toContain('已開立：檢驗');
+      expect(screen.getByLabelText('檢驗代碼')).toBe(input); // same DOM node: the form was not torn down and rebuilt
+      expect(screen.getByText('尚無醫令。')).toBeTruthy(); // the list is still the server's last answer, not our guess
+
+      await act(async () => {
+        reread.resolve(ok(detailOf(ENCOUNTER, [labOrder('o1', 'CBC')])));
+      });
+
+      expect(screen.getByRole('status').textContent).toContain('已開立：檢驗');
+      expect(screen.getByLabelText('檢驗代碼')).toBe(input);
+      expect(screen.queryByText('尚無醫令。')).toBeNull();
+      expect(screen.getAllByText(/檢驗\s+CBC/).length).toBeGreaterThan(0);
+    });
+
+    it('if the re-read fails, keeps the form and the last list but says the list may be out of date', async () => {
+      const reread = deferred<ReturnType<typeof bad>>();
+      setup(reread.promise as never);
+
+      await placeCbc();
+      await act(async () => {
+        reread.resolve(bad({ kind: 'network' }));
+      });
+
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('無法重新整理，下列醫令可能不是最新的'));
+      expect(screen.getByRole('status').textContent).toContain('已開立：檢驗'); // the order was confirmed by the server; that stands
+      expect(screen.getByLabelText('檢驗代碼')).toBeTruthy();
+      expect(screen.getByText('尚無醫令。')).toBeTruthy();
+    });
+  });
+
+  it('switching to another encounter drops the previous encounter at once instead of showing it while the new one loads', async () => {
+    const getEncounter = vi.fn((id: string) =>
+      id === 'e1'
+        ? Promise.resolve(ok(detailOf({ ...ENCOUNTER, patientId: 'PREVIOUS-PATIENT' })))
+        : new Promise<never>(() => undefined),
+    );
+    const api = fakeApi({ getEncounter });
+    const { rerender } = render(<EncounterDetail api={api} encounterId="e1" onSessionEnded={vi.fn()} />);
+    await screen.findByText(/PREVIOUS-PATIENT/);
+
+    rerender(<EncounterDetail api={api} encounterId="e3" onSessionEnded={vi.fn()} />);
+
+    expect(screen.queryByText(/PREVIOUS-PATIENT/)).toBeNull();
+    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.getByText('載入中…')).toBeTruthy();
+  });
+
+  it('a slow response for a previous encounter cannot overwrite the current one', async () => {
+    let releaseFirst!: () => void;
+    const first = new Promise<ReturnType<typeof ok<ReturnType<typeof detailOf>>>>((resolve) => {
+      releaseFirst = () => resolve(ok(detailOf({ ...ENCOUNTER, encounterId: 'e1', patientId: 'OLD-PATIENT' })));
+    });
+    const getEncounter = vi.fn((id: string) =>
+      id === 'e1' ? first : Promise.resolve(ok(detailOf({ ...ENCOUNTER, encounterId: 'e3', patientId: 'NEW-PATIENT' }))),
+    );
+    const api = fakeApi({ getEncounter });
+    const { rerender } = render(<EncounterDetail api={api} encounterId="e1" onSessionEnded={vi.fn()} />);
+    rerender(<EncounterDetail api={api} encounterId="e3" onSessionEnded={vi.fn()} />);
+
+    await screen.findByText(/NEW-PATIENT/);
+    // Let the stale response arrive and React apply whatever it is going to apply.
+    await act(async () => {
+      releaseFirst();
+    });
+
+    expect(screen.queryByText(/OLD-PATIENT/)).toBeNull();
+    expect(screen.getByText(/NEW-PATIENT/)).toBeTruthy();
+  });
+});

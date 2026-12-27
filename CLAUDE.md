@@ -20,7 +20,7 @@ This is an npm workspaces monorepo. `packages/xhis-core` (published
 internally as `@xhis/core`) is, in its entirety, **server-side** code:
 the deterministic execution core (`src/core`, `src/instructions`) and
 the agentic layer built on top of it (`src/agentic`, `src/integration`,
-`src/human`). There is no client-side code in this repository — no UI
+`src/human`). There is no client-side code in `@xhis/core` — no UI
 framework, no browser API usage, no hardware/peripheral integration —
 and `packages/xhis-core/package.json` has zero runtime dependencies
 (only `devDependencies`, hoisted to the workspace root). Confirm this
@@ -34,6 +34,12 @@ clinical domains (Fastify). It holds no domain logic: it authenticates,
 translates requests into instructions, and hands them to
 `actHuman()`/`act()`. It is the only package allowed to import
 `@xhis/core/clinical`, and it must not import a database driver — see
+[`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
+
+`packages/xhis-client` (`@xhis/client`) is the first **client-side**
+package: the physician's CPOE screens (React + Vite). It talks to
+`@xhis/api` over HTTP only and depends on no `@xhis/*` package, not even
+for types — see guardrail 2 below and
 [`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
 
 `packages/xguard` (`@xhis/xguard`) is a sibling package: the
@@ -69,9 +75,11 @@ client belongs here:
 
 ### 2. Client-Side (Desktop/Laptop Edge)
 
-Nothing on this list exists in this repository yet. When it's built —
-here in a new top-level area, or in a companion repo — it must stay
-confined to:
+The first client package now exists: `packages/xhis-client`
+(`@xhis/client`). It covers the first two items below (UI components and
+local pre-validation) for one screen, lab ordering. Hardware bridges and
+offline caching do not exist yet. Client code — in that package or any
+later one — must stay confined to:
 
 - **UI/view components** — rendering whatever `packages/xhis-core/src/agentic/ui/`'s
   `UiRenderOutcome` resolves to. The client renders; it never re-derives
@@ -83,6 +91,19 @@ confined to:
   printers.
 - **Local offline caching** — active-ward MAR/patient lists, a
   read-through cache of server state, never the system of record.
+
+`@xhis/client` holds these lines in CI, not by convention
+([`packages/xhis-client/tests/architecture/boundary.guard.test.ts`](packages/xhis-client/tests/architecture/boundary.guard.test.ts)):
+no `@xhis/*` dependency or import (the wire contract is written out by
+hand in `src/api/types.ts`); no relative import out of the package;
+`fetch` and every other network primitive only in `src/api/client.ts`,
+which never mentions an actor (who is acting is the server's decision
+from the token, never something a request states); no browser storage
+(a session token must not outlive the shift it was issued for); no raw
+HTML injection or `eval`. A screen never shows an order as placed before
+the server said so, shows the server's rejection reason verbatim, and
+treats a timeout or 5xx as "not confirmed" (retrying with the same order
+id is safe), never as "failed" or "placed".
 
 ### 3. Agentic Layer Split
 

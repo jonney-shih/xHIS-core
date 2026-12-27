@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, steps 5-7 not started.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, step 5 (`xhis-client` skeleton + lab-order screen) done, steps 6-7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -146,9 +146,35 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    before relying on it. **The approval policy is the `EXAMPLE_` placeholder**
    (it lets a charge nurse place orders), not a real one. Not done: order
    status after relay, cancel/amend, identities from LDAP.
-5. **`xhis-client` skeleton + first screen:** pick a checked-in
+5. ~~**`xhis-client` skeleton + first screen:** pick a checked-in
    encounter → compose a lab order → submit → show committed/rejected
-   and, later, relayed status. Lab first (smallest payload: `testCode`).
+   and, later, relayed status. Lab first (smallest payload: `testCode`).~~
+   **Done:** `packages/xhis-client` (React 19 + Vite 8 + TypeScript).
+   Paste a dev token → the checked-in encounters → one encounter with its
+   orders → a lab-order form. The client calls `@xhis/api` only, through
+   one module (`src/api/client.ts`); the dev server proxies `/api` to the
+   API so the API has no CORS configuration. Behaviours that are tested,
+   not just intended: an order is never shown as placed before the server
+   said so (201, or a 200 `already-placed`); a rejection shows the server's
+   reason code verbatim; a timeout / 5xx / unreadable success is
+   "尚未確認" (not confirmed), and the retry reuses the same order id so it
+   cannot create a second order; one request in flight at a time; the
+   order list is re-read from the server after a confirmation rather than
+   appended locally, and that re-read does not tear the form down; a
+   failed re-read keeps the last list but flags it as possibly out of date.
+   CI-enforced boundary guard (no `@xhis/*` import or dependency, `fetch`
+   only in the API client, no browser storage, no raw HTML). Verified once
+   in a real Chromium against a real `@xhis/api` (seeded in-memory shell)
+   including a dropped response followed by a retry: the server held exactly
+   one order per code. **Not done:** styling / a design system, imaging and
+   pharmacy forms (step 6), the order's status after relay, real SSO (the
+   token is pasted), serving the built bundle in production (a reverse
+   proxy must serve `dist/` and forward `/api` same-origin), traditional-
+   Chinese strings only (`zh-TW`, an assumption; they are inline, not yet
+   behind an i18n layer), and React-specific lint rules (the root ESLint
+   config does not parse `.tsx`). If the user switches encounter while an
+   order is in flight, that order's confirmation is not shown (the order
+   still appears in the list once the encounter is re-read).
 6. Imaging + pharmacy orders, then SOAP note screen.
 7. AI-proposal approval screen using the existing `UiRenderOutcome`.
 
