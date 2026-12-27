@@ -34,6 +34,12 @@ import { describe, expect, it } from 'vitest';
 const DEEP_CORE_IMPORT_PATTERNS: readonly { readonly label: string; readonly pattern: RegExp }[] = [
   { label: "a deep import into '@xhis/core/...'", pattern: /from\s+['"]@xhis\/core\/[^'"]+['"]/ },
   { label: "a deep require of '@xhis/core/...'", pattern: /require\(\s*['"]@xhis\/core\/[^'"]+['"]\s*\)/ },
+  // `@xhis/core/clinical` is the sanctioned entry point for a *clinical*
+  // consumer (see `docs/CPOE_CLIENT_PLAN.md`), never for the ops domain --
+  // the general pattern above already matches it; this entry just names
+  // the intent so a future edit that loosens the general one still can't
+  // let it through silently.
+  { label: "an import of '@xhis/core/clinical' (ops has no clinical dependency)", pattern: /['"]@xhis\/core\/clinical['"]/ },
   // A relative path that climbs out of packages/xguard and into
   // xhis-core's own tree (however many `../` segments it takes to get
   // there) is exactly as much a boundary leak as an absolute deep

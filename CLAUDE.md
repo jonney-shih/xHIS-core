@@ -132,6 +132,19 @@ the same "turn a convention into something CI actually checks" move
 `hybridArchitectureBoundary.guard.test.ts` already made for guardrails
 1–3.
 
+### Entry points into `@xhis/core`
+
+`@xhis/core` has exactly two public entry points (its `package.json`
+`exports` map): the domain-agnostic root (`@xhis/core`) and
+`@xhis/core/clinical` (`src/clinical.ts`), which re-exports the example
+clinical domains and the `actHuman` write path — re-exports only, no
+logic. A sibling package that needs a clinical domain imports from
+`@xhis/core/clinical`; never a deep `dist/`/`src/` path.
+`@xhis/xguard` must not import `@xhis/core/clinical` at all.
+CI-enforced by
+[`packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts`](packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts)
+and `coreBoundary.guard.test.ts`.
+
 ## Rules for future code generation
 
 - Code that touches a filesystem/database directly, calls out to an LLM
