@@ -95,6 +95,8 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
 
 1. **Clinical export seam** (Decision 1b) + extend the architecture
    guard so the new entry point is the *only* sanctioned path.
+   **Done:** `@xhis/core/clinical` (`src/clinical.ts`), guarded by
+   `clinicalEntryPoint.guard.test.ts`; `roleplay-cli.mjs` now uses it.
 2. **`xhis-api` skeleton**: server, config, health check, in-memory
    shell wiring; extend the boundary guard so HTTP frameworks are
    allowed in this package but still banned in `xhis-core`.

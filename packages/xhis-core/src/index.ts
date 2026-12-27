@@ -10,6 +10,10 @@
  * consumer — see `docs/` for how the first real sibling package
  * actually uses this surface.
  *
+ * The clinical domains and the `actHuman` write path are reachable via
+ * the one other sanctioned entry point, `@xhis/core/clinical` (see
+ * `clinical.ts`) — never from this root export.
+ *
  * Deliberately not "everything under `src/`" — this repository's own
  * clinical domains (`instructions/bed`, `agentic/risk/lab`, ...) are
  * real, working examples of the *pattern* a new domain follows, not
