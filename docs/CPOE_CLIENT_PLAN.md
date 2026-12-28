@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, step 5 (`xhis-client` skeleton + lab-order screen) done, steps 6-7 not started.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, step 5 (`xhis-client` skeleton + lab-order screen) done, step 6 half done (imaging order form done; pharmacy form and SOAP screen not started), step 7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -176,6 +176,25 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    order is in flight, that order's confirmation is not shown (the order
    still appears in the list once the encounter is re-read).
 6. Imaging + pharmacy orders, then SOAP note screen.
+   - **Imaging: done.** The lab form became `OrderForm`, one component
+     driven by the order kind, so lab and imaging share every behaviour that
+     matters (never shown as placed before the server says so; reason code
+     verbatim; "not confirmed" on timeout/5xx with a same-id retry; one
+     request in flight) instead of two copies that could drift. Both forms
+     sit on the encounter screen, each with its own order id and draft:
+     ordering imaging does not clear a half-typed lab order, and the
+     confirmation appears only in the form that placed it. `modality` is a
+     free-text field because that is what the server accepts (any non-empty
+     string, 1-128 characters); the client deliberately carries no list of
+     modalities, which is the radiology department's catalogue to define
+     (`GO_LIVE_GAP_ASSESSMENT.md` A7). Verified in a real Chromium against a
+     real `@xhis/api`, including a dropped response and a retry.
+   - **Pharmacy: not started, on purpose.** A prescription is only a
+     `medicationCode` today -- no dose, route, frequency or duration, no
+     allergy or interaction check (`GO_LIVE_GAP_ASSESSMENT.md`). A form now
+     would fix an incomplete order in place; the pharmacy department has to
+     define the prescription first.
+   - **SOAP note screen: not started.**
 7. AI-proposal approval screen using the existing `UiRenderOutcome`.
 
 ## Explicitly out of scope for now

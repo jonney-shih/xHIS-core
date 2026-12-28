@@ -3,7 +3,7 @@ import type { ApiClient } from '../api/client.js';
 import { describeFailure } from '../failureMessages.js';
 import { describeOrder, formatTime } from '../format.js';
 import { useLoad } from '../useLoad.js';
-import { LabOrderForm } from './LabOrderForm.js';
+import { OrderForm } from './OrderForm.js';
 
 interface Props {
   readonly api: ApiClient;
@@ -56,13 +56,18 @@ export function EncounterDetail({ api, encounterId, onSessionEnded }: Props) {
           )}
 
           {state.value.encounter.status === 'checked-in' ? (
-            <LabOrderForm
-              key={encounterId}
-              api={api}
-              encounterId={encounterId}
-              onConfirmed={reload}
-              onSessionEnded={onSessionEnded}
-            />
+            <>
+              {(['lab', 'imaging'] as const).map((kind) => (
+                <OrderForm
+                  key={`${encounterId}:${kind}`}
+                  kind={kind}
+                  api={api}
+                  encounterId={encounterId}
+                  onConfirmed={reload}
+                  onSessionEnded={onSessionEnded}
+                />
+              ))}
+            </>
           ) : (
             <p>這筆就診已完成，無法再開立醫令。</p>
           )}

@@ -77,7 +77,7 @@ client belongs here:
 
 The first client package now exists: `packages/xhis-client`
 (`@xhis/client`). It covers the first two items below (UI components and
-local pre-validation) for one screen, lab ordering. Hardware bridges and
+local pre-validation) for one screen, lab and imaging ordering. Hardware bridges and
 offline caching do not exist yet. Client code — in that package or any
 later one — must stay confined to:
 

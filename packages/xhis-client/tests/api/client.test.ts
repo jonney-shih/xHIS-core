@@ -36,6 +36,14 @@ describe('createApiClient requests', () => {
     expect(calls[0]!.headers['content-type']).toBe('application/json');
   });
 
+  it('places an imaging order with exactly { orderId, detail: { orderType, modality } }', async () => {
+    const { api, calls } = clientFor({ 'POST /api/encounters/e1/orders': () => ({ status: 201, body: { outcome: 'placed', order: { ...ORDER, detail: { orderType: 'imaging', modality: 'CT' } } } }) });
+    const result = await api.placeOrder('e1', { orderId: 'ord-1', detail: { orderType: 'imaging', modality: 'CT' } });
+
+    expect(result).toMatchObject({ ok: true, value: { outcome: 'placed', order: { detail: { orderType: 'imaging', modality: 'CT' } } } });
+    expect(calls[0]!.body).toEqual({ orderId: 'ord-1', detail: { orderType: 'imaging', modality: 'CT' } });
+  });
+
   it('percent-encodes the encounter id so it cannot change the path', async () => {
     const { api, calls } = clientFor({});
     await api.getEncounter('a/b?x=1#frag');

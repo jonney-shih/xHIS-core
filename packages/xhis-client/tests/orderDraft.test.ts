@@ -1,22 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { checkLabDraft, MAX_CODE_LENGTH, newOrderId } from '../src/orderDraft.js';
+import { checkOrderDraft, MAX_CODE_LENGTH, newOrderId } from '../src/orderDraft.js';
 
-describe('checkLabDraft', () => {
-  it('builds exactly the request the API takes, with the code trimmed', () => {
-    expect(checkLabDraft({ orderId: 'ord-1', testCode: '  CBC \n' })).toEqual({
+describe('checkOrderDraft', () => {
+  it('builds exactly the request the API takes for a lab order, with the code trimmed', () => {
+    expect(checkOrderDraft({ kind: 'lab', orderId: 'ord-1', code: '  CBC \n' })).toEqual({
       ok: true,
       request: { orderId: 'ord-1', detail: { orderType: 'lab', testCode: 'CBC' } },
     });
   });
 
-  it('refuses an empty or whitespace-only code', () => {
-    expect(checkLabDraft({ orderId: 'o', testCode: '' })).toEqual({ ok: false, problem: 'testCode-empty' });
-    expect(checkLabDraft({ orderId: 'o', testCode: ' \t ' })).toEqual({ ok: false, problem: 'testCode-empty' });
+  it('builds the imaging request with the code as the modality', () => {
+    expect(checkOrderDraft({ kind: 'imaging', orderId: 'ord-2', code: ' CT ' })).toEqual({
+      ok: true,
+      request: { orderId: 'ord-2', detail: { orderType: 'imaging', modality: 'CT' } },
+    });
   });
 
-  it('accepts the longest code the server accepts and refuses one more', () => {
-    expect(checkLabDraft({ orderId: 'o', testCode: 'x'.repeat(MAX_CODE_LENGTH) }).ok).toBe(true);
-    expect(checkLabDraft({ orderId: 'o', testCode: 'x'.repeat(MAX_CODE_LENGTH + 1) })).toEqual({ ok: false, problem: 'testCode-too-long' });
+  it.each(['lab', 'imaging'] as const)('%s: refuses an empty or whitespace-only code', (kind) => {
+    expect(checkOrderDraft({ kind, orderId: 'o', code: '' })).toEqual({ ok: false, problem: 'code-empty' });
+    expect(checkOrderDraft({ kind, orderId: 'o', code: ' \t ' })).toEqual({ ok: false, problem: 'code-empty' });
+  });
+
+  it.each(['lab', 'imaging'] as const)('%s: accepts the longest code the server accepts and refuses one more', (kind) => {
+    expect(checkOrderDraft({ kind, orderId: 'o', code: 'x'.repeat(MAX_CODE_LENGTH) }).ok).toBe(true);
+    expect(checkOrderDraft({ kind, orderId: 'o', code: 'x'.repeat(MAX_CODE_LENGTH + 1) })).toEqual({ ok: false, problem: 'code-too-long' });
+  });
+
+  it('does not judge which codes or modalities exist -- that catalogue is the server\'s and the departments\'', () => {
+    for (const code of ['CBC', 'zzz', '不存在的檢查', 'DOES-NOT-EXIST']) {
+      expect(checkOrderDraft({ kind: 'imaging', orderId: 'o', code }).ok).toBe(true);
+    }
   });
 });
 

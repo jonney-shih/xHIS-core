@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest';
 import type { PlaceOrderSuccess } from '../../src/api/types.js';
 import { EncounterDetail } from '../../src/components/EncounterDetail.js';
-import { bad, COMPLETED, deferred, detailOf, ENCOUNTER, fakeApi, labOrder, ok } from '../support.js';
+import { bad, COMPLETED, deferred, detailOf, ENCOUNTER, fakeApi, imagingOrder, labOrder, ok } from '../support.js';
 
 describe('EncounterDetail', () => {
   it('lists the orders the server holds', async () => {
@@ -24,7 +24,7 @@ describe('EncounterDetail', () => {
 
     await screen.findByText('尚無醫令。');
     fireEvent.change(screen.getByLabelText('檢驗代碼'), { target: { value: 'FROM-SERVER' } });
-    fireEvent.submit(screen.getByRole('form'));
+    fireEvent.submit(screen.getByRole('form', { name: '開立檢驗醫令' }));
 
     await waitFor(() => expect(getEncounter).toHaveBeenCalledTimes(2));
     expect((await screen.findAllByText(/檢驗\s+FROM-SERVER/)).length).toBeGreaterThan(0);
@@ -38,11 +38,67 @@ describe('EncounterDetail', () => {
 
     await screen.findByText('尚無醫令。');
     fireEvent.change(screen.getByLabelText('檢驗代碼'), { target: { value: 'CBC' } });
-    fireEvent.submit(screen.getByRole('form'));
+    fireEvent.submit(screen.getByRole('form', { name: '開立檢驗醫令' }));
 
     await screen.findByRole('alert');
     expect(getEncounter).toHaveBeenCalledTimes(1);
     expect(screen.getByText('尚無醫令。')).toBeTruthy();
+  });
+
+  describe('lab and imaging forms share the screen', () => {
+    it('offers both for a checked-in encounter', async () => {
+      const api = fakeApi({ getEncounter: vi.fn(async () => ok(detailOf(ENCOUNTER))) });
+      render(<EncounterDetail api={api} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+      expect(await screen.findByRole('form', { name: '開立檢驗醫令' })).toBeTruthy();
+      expect(screen.getByRole('form', { name: '開立影像醫令' })).toBeTruthy();
+    });
+
+    it('placing an imaging order lists it from the server and leaves a half-typed lab order untouched', async () => {
+      const reread = deferred<ReturnType<typeof ok<ReturnType<typeof detailOf>>>>();
+      const getEncounter = vi.fn().mockResolvedValueOnce(ok(detailOf(ENCOUNTER, []))).mockReturnValueOnce(reread.promise);
+      const placeOrder = vi.fn(async () => ok<PlaceOrderSuccess>({ outcome: 'placed', order: imagingOrder('img-1', 'CT') }));
+      render(<EncounterDetail api={fakeApi({ getEncounter, placeOrder })} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+      await screen.findByText('尚無醫令。');
+      const labInput = screen.getByLabelText('檢驗代碼');
+      fireEvent.change(labInput, { target: { value: 'HALF-TYPED' } });
+
+      fireEvent.change(screen.getByLabelText('檢查種類（modality）'), { target: { value: 'CT' } });
+      fireEvent.submit(screen.getByRole('form', { name: '開立影像醫令' }));
+      await waitFor(() => expect(getEncounter).toHaveBeenCalledTimes(2));
+
+      // While the re-read is in flight, and after it lands, the lab draft is the same input with the same text.
+      expect(screen.getByLabelText('檢驗代碼')).toBe(labInput);
+      expect((labInput as HTMLInputElement).value).toBe('HALF-TYPED');
+      await act(async () => {
+        reread.resolve(ok(detailOf(ENCOUNTER, [imagingOrder('img-1', 'CT')])));
+      });
+
+      expect(screen.getAllByText(/影像\s+CT/).length).toBeGreaterThan(0);
+      expect(screen.getByLabelText('檢驗代碼')).toBe(labInput);
+      expect((labInput as HTMLInputElement).value).toBe('HALF-TYPED');
+      // The imaging confirmation is in the imaging form only.
+      expect(screen.getAllByRole('status')).toHaveLength(1);
+    });
+
+    it('the lab form and the imaging form each keep their own order id', async () => {
+      const getEncounter = vi.fn(async () => ok(detailOf(ENCOUNTER, [])));
+      const placeOrder = vi.fn(async (_id: string, request: { orderId: string }) =>
+        bad<PlaceOrderSuccess>({ kind: 'network' }) as ReturnType<typeof bad>,
+      );
+      render(<EncounterDetail api={fakeApi({ getEncounter, placeOrder: placeOrder as never })} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+      await screen.findByText('尚無醫令。');
+      fireEvent.change(screen.getByLabelText('檢驗代碼'), { target: { value: 'CBC' } });
+      fireEvent.change(screen.getByLabelText('檢查種類（modality）'), { target: { value: 'CT' } });
+      fireEvent.submit(screen.getByRole('form', { name: '開立檢驗醫令' }));
+      fireEvent.submit(screen.getByRole('form', { name: '開立影像醫令' }));
+      await waitFor(() => expect(placeOrder).toHaveBeenCalledTimes(2));
+
+      const ids = placeOrder.mock.calls.map((call) => call[1].orderId);
+      expect(new Set(ids).size).toBe(2);
+    });
   });
 
   it('offers no order form for a completed encounter', async () => {
@@ -50,7 +106,8 @@ describe('EncounterDetail', () => {
     render(<EncounterDetail api={api} encounterId="e2" onSessionEnded={vi.fn()} />);
 
     expect(await screen.findByText('這筆就診已完成，無法再開立醫令。')).toBeTruthy();
-    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.queryByRole('form', { name: '開立檢驗醫令' })).toBeNull();
+    expect(screen.queryByRole('form', { name: '開立影像醫令' })).toBeNull();
   });
 
   it('shows a load failure and offers no form', async () => {
@@ -58,7 +115,7 @@ describe('EncounterDetail', () => {
     render(<EncounterDetail api={api} encounterId="nope" onSessionEnded={vi.fn()} />);
 
     expect((await screen.findByRole('alert')).textContent).toBe('找不到這筆資料。');
-    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.queryByRole('form', { name: '開立檢驗醫令' })).toBeNull();
   });
 
   it('reports an invalid session once', async () => {
@@ -82,7 +139,7 @@ describe('EncounterDetail', () => {
       await screen.findByText('尚無醫令。');
       const input = screen.getByLabelText('檢驗代碼');
       fireEvent.change(input, { target: { value: 'CBC' } });
-      fireEvent.submit(screen.getByRole('form'));
+      fireEvent.submit(screen.getByRole('form', { name: '開立檢驗醫令' }));
       expect((await screen.findByRole('status')).textContent).toContain('已開立：檢驗');
       return input;
     }
@@ -139,7 +196,7 @@ describe('EncounterDetail', () => {
     rerender(<EncounterDetail api={api} encounterId="e3" onSessionEnded={vi.fn()} />);
 
     expect(screen.queryByText(/PREVIOUS-PATIENT/)).toBeNull();
-    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.queryByRole('form', { name: '開立檢驗醫令' })).toBeNull();
     expect(screen.getByText('載入中…')).toBeTruthy();
   });
 

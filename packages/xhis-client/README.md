@@ -1,7 +1,7 @@
 # @xhis/client
 
 The physician's CPOE screens: sign in, pick a checked-in encounter, see its
-orders, place a lab order. React 19 + Vite + TypeScript. It talks to
+orders, place a lab or imaging order. React 19 + Vite + TypeScript. It talks to
 [`@xhis/api`](../xhis-api) over HTTP and to nothing else.
 
 See [`docs/CPOE_CLIENT_PLAN.md`](../../docs/CPOE_CLIENT_PLAN.md) (step 5) and
@@ -53,13 +53,13 @@ proxy that serves `dist/` and forwards `/api` same-origin.
 | `src/api/parse.ts` | response validation; a body that does not match the contract is `malformed_response` |
 | `src/api/types.ts` | the wire contract, written out by hand (no `@xhis/*` import) |
 | `src/failureMessages.ts` | how each failure is worded, and which ones leave the outcome unknown |
-| `src/orderDraft.ts` | local pre-validation and the order id |
+| `src/orderDraft.ts` | local pre-validation and the order id; no catalogue of codes or modalities (the server accepts any non-empty string) |
 | `src/useLoad.ts` | server state: no local setter; a re-read keeps the screen, a change of inputs drops it |
-| `src/components/` | token gate, encounter list, encounter detail, lab-order form |
+| `src/components/` | token gate, encounter list, encounter detail, `OrderForm` (lab and imaging) |
 | `tests/architecture/` | the boundary guard CI runs |
 
 ## Not here yet
 
-Styling, imaging and pharmacy forms, order status after relay, real SSO,
+Styling, a pharmacy form (blocked on the pharmacy department defining a prescription), a SOAP note screen, order status after relay, real SSO,
 i18n (strings are inline Traditional Chinese), React lint rules, a production
 server for the built bundle.

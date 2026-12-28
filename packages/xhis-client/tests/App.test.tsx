@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/App.js';
-import { ENCOUNTER, labOrder, routeFetch } from './support.js';
+import { ENCOUNTER, imagingOrder, labOrder, routeFetch } from './support.js';
 
 const WHO = { actorId: 'dr-lin', displayName: 'Dr. Lin', roles: ['physician'] };
 const PAGE = { total: 1, limit: 50, offset: 0, items: [ENCOUNTER] };
@@ -54,7 +54,7 @@ describe('App', () => {
     fireEvent.click(await screen.findByRole('button', { name: /病人 p1/ }));
     await screen.findByText('尚無醫令。');
     fireEvent.change(screen.getByLabelText('檢驗代碼'), { target: { value: 'CBC' } });
-    fireEvent.submit(screen.getByRole('form'));
+    fireEvent.submit(screen.getByRole('form', { name: '開立檢驗醫令' }));
 
     expect((await screen.findByRole('status')).textContent).toContain('已開立：檢驗　CBC');
     // Query inside the retry: the element after the heading is replaced (<p> -> <ul>) once the re-read lands.
@@ -69,6 +69,39 @@ describe('App', () => {
     expect(post.headers['authorization']).toBe('Bearer good-token');
     expect(Object.keys(post.body as object).sort()).toEqual(['detail', 'orderId']);
     expect((post.body as { detail: unknown }).detail).toEqual({ orderType: 'lab', testCode: 'CBC' });
+  });
+
+  it('places an imaging order end to end, sending the modality and nothing about who is ordering', async () => {
+    let placed = false;
+    const { fetchImpl, calls } = routeFetch({
+      'GET /api/whoami': () => ({ status: 200, body: WHO }),
+      'GET /api/encounters?status=checked-in&limit=50': () => ({ status: 200, body: PAGE }),
+      'GET /api/encounters/e1': () => ({
+        status: 200,
+        body: { encounter: ENCOUNTER, soapNotes: [], orders: placed ? [imagingOrder('server-img', 'CT')] : [] },
+      }),
+      'POST /api/encounters/e1/orders': () => {
+        placed = true;
+        return { status: 201, body: { outcome: 'placed', order: imagingOrder('server-img', 'CT') } };
+      },
+    });
+    render(<App fetchImpl={fetchImpl} />);
+
+    connect();
+    fireEvent.click(await screen.findByRole('button', { name: /病人 p1/ }));
+    await screen.findByText('尚無醫令。');
+    fireEvent.change(screen.getByLabelText('檢查種類（modality）'), { target: { value: 'CT' } });
+    fireEvent.submit(screen.getByRole('form', { name: '開立影像醫令' }));
+
+    expect((await screen.findByRole('status')).textContent).toContain('已開立：影像');
+    await waitFor(() => {
+      const existing = screen.getByRole('heading', { name: '既有醫令' }).nextElementSibling as HTMLElement;
+      expect(within(existing).getByText(/影像\s+CT/)).toBeTruthy();
+    });
+
+    const post = calls.find((c) => c.method === 'POST')!;
+    expect(post.body).toEqual({ orderId: (post.body as { orderId: string }).orderId, detail: { orderType: 'imaging', modality: 'CT' } });
+    expect(Object.keys(post.body as object).sort()).toEqual(['detail', 'orderId']);
   });
 
   it('a 401 after sign-in returns to the sign-in form', async () => {

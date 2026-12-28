@@ -1,11 +1,25 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ApiClient } from '../api/client.js';
 import type { Order } from '../api/types.js';
 import { describeFailure, type FailureView } from '../failureMessages.js';
 import { describeOrder, formatTime } from '../format.js';
-import { checkLabDraft, newOrderId } from '../orderDraft.js';
+import { checkOrderDraft, newOrderId, type OrderKind } from '../orderDraft.js';
+
+/** The words for each kind of order. Wording only: what the server accepts is the server's business. */
+export const ORDER_FORMS: Readonly<
+  Record<OrderKind, { readonly heading: string; readonly codeLabel: string; readonly empty: string; readonly tooLong: string }>
+> = {
+  lab: { heading: '開立檢驗醫令', codeLabel: '檢驗代碼', empty: '請輸入檢驗代碼。', tooLong: '檢驗代碼太長（最多 128 個字元）。' },
+  imaging: {
+    heading: '開立影像醫令',
+    codeLabel: '檢查種類（modality）',
+    empty: '請輸入檢查種類。',
+    tooLong: '檢查種類太長（最多 128 個字元）。',
+  },
+};
 
 interface Props {
+  readonly kind: OrderKind;
   readonly api: ApiClient;
   readonly encounterId: string;
   /** Called after the server confirmed an order, so the caller can re-read the server's own list. */
@@ -21,13 +35,9 @@ type Phase =
   | { readonly kind: 'confirmed'; readonly outcome: 'placed' | 'already-placed'; readonly order: Order }
   | { readonly kind: 'failed'; readonly view: FailureView };
 
-const INVALID_MESSAGES = {
-  'testCode-empty': '請輸入檢驗代碼。',
-  'testCode-too-long': '檢驗代碼太長（最多 128 個字元）。',
-} as const;
-
 /**
- * Compose and submit one lab order.
+ * Compose and submit one order of a given kind (lab or imaging). Both kinds
+ * share every rule below; only the field and its wording differ.
  *
  * What this form promises:
  * - "已開立" appears only after the server said so (a 201, or a 200
@@ -45,17 +55,19 @@ const INVALID_MESSAGES = {
  * Mount it with `key={encounterId}` so switching encounters starts a clean
  * form instead of carrying a draft across patients.
  */
-export function LabOrderForm({ api, encounterId, onConfirmed, onSessionEnded, makeOrderId = newOrderId }: Props) {
-  const [testCode, setTestCode] = useState('');
+export function OrderForm({ kind, api, encounterId, onConfirmed, onSessionEnded, makeOrderId = newOrderId }: Props) {
+  const words = ORDER_FORMS[kind];
+  const headingId = useId();
+  const [code, setCode] = useState('');
   const [orderId, setOrderId] = useState(() => makeOrderId());
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const inFlight = useRef(false);
 
   async function submit() {
     if (inFlight.current) return;
-    const check = checkLabDraft({ orderId, testCode });
+    const check = checkOrderDraft({ kind, orderId, code });
     if (!check.ok) {
-      setPhase({ kind: 'invalid', message: INVALID_MESSAGES[check.problem] });
+      setPhase({ kind: 'invalid', message: check.problem === 'code-empty' ? words.empty : words.tooLong });
       return;
     }
 
@@ -67,7 +79,7 @@ export function LabOrderForm({ api, encounterId, onConfirmed, onSessionEnded, ma
         setPhase({ kind: 'confirmed', outcome: result.value.outcome, order: result.value.order });
         // The order is real now: the next one is a different order and needs its own id.
         setOrderId(makeOrderId());
-        setTestCode('');
+        setCode('');
         onConfirmed();
       } else {
         const view = describeFailure(result.failure);
@@ -83,21 +95,21 @@ export function LabOrderForm({ api, encounterId, onConfirmed, onSessionEnded, ma
 
   return (
     <form
-      aria-labelledby="lab-order-heading"
+      aria-labelledby={headingId}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      <h3 id="lab-order-heading">開立檢驗醫令</h3>
+      <h3 id={headingId}>{words.heading}</h3>
       <label>
-        檢驗代碼
+        {words.codeLabel}
         <input
           type="text"
-          value={testCode}
+          value={code}
           maxLength={256}
           autoComplete="off"
-          onChange={(event) => setTestCode(event.target.value)}
+          onChange={(event) => setCode(event.target.value)}
         />
       </label>
       <button type="submit" disabled={submitting}>
