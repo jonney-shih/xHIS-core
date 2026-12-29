@@ -41,5 +41,15 @@ export interface HumanActionAuditRecord<TInstruction extends Kinded, TEffect> {
    * `outcome` is `'unauthorized'`, mirroring `AuditRecord.approval`'s
    * same optionality. */
   readonly actor?: Approval;
+  /**
+   * Which version of the `ApprovalPolicy` the authorization was resolved
+   * against, when the caller says so. A role's permission is decided by a
+   * document that changes over time; without the version, an audit
+   * record can say "a charge-nurse was allowed" but not "under which
+   * rules" -- and cannot be re-examined after the rules change.
+   * Optional: callers with no versioned policy simply omit it, and
+   * records written before this field existed stay valid.
+   */
+  readonly policyVersion?: string;
   readonly recordedAt: string;
 }

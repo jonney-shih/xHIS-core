@@ -65,15 +65,51 @@ describe('loadConfig', () => {
       expect(result.ok).toBe(false);
     });
 
-    it('accepts a URL with a tenant id', () => {
-      expect(loadConfig({ ...base, XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis', XHIS_API_TENANT_ID: 'hospital-a' })).toMatchObject({
+    it('accepts a URL with a tenant id and an approval policy file', () => {
+      expect(
+        loadConfig({
+          ...base,
+          XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis',
+          XHIS_API_TENANT_ID: 'hospital-a',
+          XHIS_API_APPROVAL_POLICY_FILE: '/etc/xhis/policy.json',
+        }),
+      ).toMatchObject({
         ok: true,
-        value: { postgres: { connectionString: 'postgres://u:pw@db/xhis', tenantId: 'hospital-a' } },
+        value: {
+          postgres: { connectionString: 'postgres://u:pw@db/xhis', tenantId: 'hospital-a' },
+          approvalPolicyFile: '/etc/xhis/policy.json',
+        },
       });
     });
 
+    it('refuses durable storage without an approval policy file: real data is never governed by the placeholder', () => {
+      for (const file of [undefined, '']) {
+        const result = loadConfig({
+          ...base,
+          XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis',
+          XHIS_API_TENANT_ID: 'hospital-a',
+          ...(file !== undefined && { XHIS_API_APPROVAL_POLICY_FILE: file }),
+        });
+        expect(result.ok, String(file)).toBe(false);
+        expect(JSON.stringify(result)).toContain('XHIS_API_APPROVAL_POLICY_FILE');
+      }
+    });
+
+    it('lets an in-memory dev run supply a policy file too, and omits the key when none is given', () => {
+      expect(loadConfig({ ...base, XHIS_API_APPROVAL_POLICY_FILE: 'p.json' })).toMatchObject({
+        ok: true,
+        value: { approvalPolicyFile: 'p.json' },
+      });
+      expect(JSON.stringify(loadConfig(base))).not.toContain('approvalPolicyFile');
+    });
+
     it('rejects an over-long tenant id, and never echoes the connection string in an error', () => {
-      const result = loadConfig({ ...base, XHIS_POSTGRES_URL: 'postgres://u:topsecret@db/xhis', XHIS_API_TENANT_ID: 'x'.repeat(129) });
+      const result = loadConfig({
+        ...base,
+        XHIS_POSTGRES_URL: 'postgres://u:topsecret@db/xhis',
+        XHIS_API_TENANT_ID: 'x'.repeat(129),
+        XHIS_API_APPROVAL_POLICY_FILE: 'p.json',
+      });
       expect(result.ok).toBe(false);
       expect(JSON.stringify(result)).not.toContain('topsecret');
     });

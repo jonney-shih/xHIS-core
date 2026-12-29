@@ -6,6 +6,7 @@ import {
   type IdentityProvider,
   type ImperativeShell,
 } from '@xhis/core';
+import { EXAMPLE_POLICY_VERSION, type LoadedApprovalPolicy } from './approvalPolicy.js';
 import {
   EXAMPLE_outpatientApprovalPolicy,
   type HumanActionAuditRecord,
@@ -34,12 +35,16 @@ export interface ApiServices {
   readonly identityProvider: IdentityProvider;
   /**
    * Which roles may issue which risk tier of outpatient instruction.
-   * Defaults to the core's `EXAMPLE_` policy, which is a documented
-   * placeholder and NOT a clinical decision (e.g. it lets a charge-nurse
-   * place orders): a real deployment must supply one its institution has
-   * approved (`docs/GO_LIVE_GAP_ASSESSMENT.md` A4).
+   * In-memory dev runs default to the core's `EXAMPLE_` policy, a
+   * documented placeholder and NOT a clinical decision (it lets a
+   * charge-nurse place orders). A durable (Postgres) deployment cannot
+   * start without a policy file its institution has approved
+   * (`docs/APPROVAL_POLICY.md`).
    */
   readonly outpatientApprovalPolicy: ApprovalPolicy;
+  /** Which version of that policy this is; written to every audit record
+   * it decides, so a past decision can be read against the rules then. */
+  readonly outpatientApprovalPolicyVersion: string;
   /** True when a failed commit lost an optimistic-concurrency race (so the
    * caller should re-read and retry) rather than failing outright. */
   readonly isCommitConflict: (error: unknown) => boolean;
@@ -49,7 +54,10 @@ export interface ApiServices {
 
 /** Non-durable: state vanishes with the process. For tests and local runs
  * only -- a real deployment composes `@xhis/postgres-shell` instead. */
-export function createInMemoryServices(identities: readonly Identity[] = []): ApiServices {
+export function createInMemoryServices(
+  identities: readonly Identity[] = [],
+  approvalPolicy?: LoadedApprovalPolicy,
+): ApiServices {
   return {
     identityProvider: createInMemoryIdentityProvider(identities),
     outpatientShell: createInMemoryShell<
@@ -58,7 +66,8 @@ export function createInMemoryServices(identities: readonly Identity[] = []): Ap
       OutpatientEffect,
       HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
     >(),
-    outpatientApprovalPolicy: EXAMPLE_outpatientApprovalPolicy,
+    outpatientApprovalPolicy: approvalPolicy?.policy ?? EXAMPLE_outpatientApprovalPolicy,
+    outpatientApprovalPolicyVersion: approvalPolicy?.version ?? EXAMPLE_POLICY_VERSION,
     isCommitConflict: () => false,
     close: () => Promise.resolve(),
   };

@@ -15,6 +15,9 @@ export interface ApiConfig {
   /** Absent: an in-memory shell (nothing survives a restart). Present: a
    * real Postgres shell. Never logged -- it may carry a password. */
   readonly postgres?: { readonly connectionString: string; readonly tenantId: string };
+  /** Path of the institution-approved approval policy (JSON,
+   * `docs/APPROVAL_POLICY.md`). Required whenever `postgres` is set. */
+  readonly approvalPolicyFile?: string;
 }
 
 const MIN_SECRET_LENGTH = 32;
@@ -62,10 +65,26 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     }
   }
 
+  const policyFile = env['XHIS_API_APPROVAL_POLICY_FILE'];
+  const approvalPolicyFile = policyFile !== undefined && policyFile !== '' ? policyFile : undefined;
+  if (postgres !== undefined && approvalPolicyFile === undefined) {
+    issues.push(
+      "'XHIS_API_APPROVAL_POLICY_FILE' is required when 'XHIS_POSTGRES_URL' is set: durable data must not be governed by the built-in example policy",
+    );
+  }
+
   if (issues.length > 0 || logLevel === undefined) {
     return err(issues);
   }
-  return ok({ host, port, logLevel, authSecret, devIdentities, ...(postgres && { postgres }) });
+  return ok({
+    host,
+    port,
+    logLevel,
+    authSecret,
+    devIdentities,
+    ...(postgres && { postgres }),
+    ...(approvalPolicyFile !== undefined && { approvalPolicyFile }),
+  });
 }
 
 function parseDevIdentities(raw: string | undefined, issues: string[]): readonly Identity[] {

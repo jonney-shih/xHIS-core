@@ -148,6 +148,7 @@ export function registerOrderRoutes(scope: FastifyInstance, services: ApiService
             return result;
           },
           authorization,
+          policyVersion: services.outpatientApprovalPolicyVersion,
           recordedAt: placedAt,
         });
       } catch (error) {
@@ -158,7 +159,7 @@ export function registerOrderRoutes(scope: FastifyInstance, services: ApiService
         throw error;
       }
 
-      request.log.info({ event: 'order', actorId, encounterId, orderId, outcome }, 'order attempt');
+      request.log.info({ event: 'order', actorId, encounterId, orderId, outcome, policyVersion: services.outpatientApprovalPolicyVersion }, 'order attempt');
 
       if (outcome === 'committed') {
         return reply.status(201).send({

@@ -121,6 +121,74 @@ describe('POST /encounters/:id/orders', () => {
     });
   });
 
+  describe('the approval policy decides who may order, and its version is audited', () => {
+    const stricter = { auto: [], 'review-required': ['attending'], 'approval-required': ['attending'] };
+    const pharmacistsToo = { auto: [], 'review-required': ['physician', 'pharmacist'], 'approval-required': ['physician'] };
+
+    it('audits the policy version on a committed order', async () => {
+      const { app, shell } = await makeApp({
+        context,
+        overrides: { outpatientApprovalPolicyVersion: '2026-07 rev 3' },
+      });
+      await post(app, '/encounters/e1/orders', labOrder);
+
+      expect(shell.auditLog[0]).toMatchObject({ outcome: 'committed', policyVersion: '2026-07 rev 3' });
+      await app.close();
+    });
+
+    it('audits the policy version on a refusal too', async () => {
+      const { app, shell } = await makeApp({
+        context,
+        overrides: { outpatientApprovalPolicyVersion: '2026-07 rev 3' },
+      });
+      await post(app, '/encounters/e1/orders', labOrder, bearer(PHARMACIST.id));
+
+      expect(shell.auditLog[0]).toMatchObject({ outcome: 'unauthorized', policyVersion: '2026-07 rev 3' });
+      await app.close();
+    });
+
+    it('a tighter policy refuses a role the example policy allowed (a physician without the new role)', async () => {
+      const { app, shell } = await makeApp({ context, overrides: { outpatientApprovalPolicy: stricter } });
+      const response = await post(app, '/encounters/e1/orders', labOrder);
+
+      expect(response.statusCode).toBe(403);
+      expect(shell.commits).toHaveLength(1); // only the seed
+      await app.close();
+    });
+
+    it('a wider policy admits a role the example policy refused, and the audit names that role', async () => {
+      const { app, shell } = await makeApp({ context, overrides: { outpatientApprovalPolicy: pharmacistsToo } });
+      const response = await post(app, '/encounters/e1/orders', labOrder, bearer(PHARMACIST.id));
+
+      expect(response.statusCode).toBe(201);
+      expect(shell.auditLog[0]).toMatchObject({ actor: { approverId: 'ph-chen', approverRole: 'pharmacist' } });
+      await app.close();
+    });
+
+    it('an empty tier admits nobody: deny by default', async () => {
+      const { app } = await makeApp({
+        context,
+        overrides: { outpatientApprovalPolicy: { auto: [], 'review-required': [], 'approval-required': [] } },
+      });
+      expect((await post(app, '/encounters/e1/orders', labOrder)).statusCode).toBe(403);
+      await app.close();
+    });
+
+    it('the refusal response still never reveals which roles would be enough', async () => {
+      const { app } = await makeApp({ context, overrides: { outpatientApprovalPolicy: stricter } });
+      const response = await post(app, '/encounters/e1/orders', labOrder);
+      expect(response.body).not.toContain('attending');
+      await app.close();
+    });
+
+    it('in-memory services default to the EXAMPLE version, so such audit records are recognisably unapproved', async () => {
+      const { app, shell } = await makeApp({ context });
+      await post(app, '/encounters/e1/orders', labOrder);
+      expect(shell.auditLog[0]).toMatchObject({ policyVersion: 'EXAMPLE-UNAPPROVED' });
+      await app.close();
+    });
+  });
+
   describe('domain rejections are reported verbatim and never as placed', () => {
     it('404 for an unknown encounter', async () => {
       const { app, shell } = await makeApp({ context });
