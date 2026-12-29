@@ -94,4 +94,41 @@ describe('createOpsShell: clusterActions forwarding', () => {
 
     expect(provisioner.reprovisionCalls).toEqual(['sandbox-1']);
   });
+
+  it('a mid-batch failure records exactly what was applied, stops forwarding, rethrows, and does not look committed', async () => {
+    const cordonCalls: string[] = [];
+    const scaleCalls: string[] = [];
+    const boom = new Error('api server unreachable');
+    const shell = createOpsShell(createInMemorySandboxProvisioner(), {
+      nodeCordoner: {
+        cordon: (id) => {
+          cordonCalls.push(id);
+        },
+        getStatus: (id) => ({ nodeId: id, schedulable: 'unknown' }),
+      },
+      containerRestarter: {
+        restart: () => Promise.reject(boom),
+        getStatus: (id) => ({ containerId: id, phase: 'unknown' }),
+      },
+      deploymentScaler: {
+        scale: (id) => {
+          scaleCalls.push(id);
+        },
+        getStatus: (id) => ({ deploymentId: id, replicas: 'unknown', readyReplicas: 'unknown' }),
+      },
+    });
+    const cordoned = { kind: 'NodeCordoned', nodeId: nodeId('node-7'), requestedAt } as const;
+    const restarted = { kind: 'ContainerRestarted', containerId: containerId('clinic/web-1/web'), requestedAt } as const;
+    const scaled = { kind: 'DeploymentScaled', deploymentId: deploymentId('clinic/lab-worker'), replicas: 5, requestedAt } as const;
+
+    await expect(shell.commit(context, [cordoned, restarted, scaled])).rejects.toBe(boom);
+
+    expect(cordonCalls).toEqual(['node-7']);
+    expect(scaleCalls).toEqual([]);
+    expect(shell.commits).toEqual([]);
+    expect(shell.readLatest()).toBeUndefined();
+    expect(shell.failedCommits).toEqual([
+      { context, appliedEffects: [cordoned], failedEffect: restarted, notAttemptedEffects: [scaled], error: boom },
+    ]);
+  });
 });

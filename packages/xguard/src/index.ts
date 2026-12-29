@@ -25,7 +25,7 @@ export { EXAMPLE_opsApprovalPolicy } from './policy/approvalPolicy.js';
 export { opsInstructionValidators } from './agentic/validation/ops.js';
 export { createBlastRadiusPlaceholderVerifier, opsVerifier } from './agentic/verification/ops.js';
 export { createOpsPlanner, type OpsRemediationContext } from './agentic/planning/opsPlanner.js';
-export { createOpsShell, type OpsClusterActions, type OpsCommittedBatch } from './agentic/shell/opsShell.js';
+export { createOpsShell, type OpsClusterActions, type OpsCommittedBatch, type OpsFailedCommit } from './agentic/shell/opsShell.js';
 export { createShadowOpsShell } from './agentic/shell/shadowOpsShell.js';
 export { createFileShadowOpsShell } from './agentic/shell/fileShadowOpsShell.js';
 export {

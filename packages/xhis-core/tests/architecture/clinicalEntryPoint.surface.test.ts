@@ -29,11 +29,15 @@ describe('@xhis/core/clinical surface', () => {
     }
   });
 
-  it('exports the human write path and the CPOE relays', () => {
+  it('exports the human write path', () => {
     expect(typeof clinical.actHuman).toBe('function');
     expect(typeof clinical.resolveActorForInstructions).toBe('function');
-    expect(typeof clinical.relayOutpatientEffectsToLab).toBe('function');
-    expect(typeof clinical.relayOutpatientEffectsToImaging).toBe('function');
-    expect(typeof clinical.relayOutpatientEffectsToPharmacy).toBe('function');
+  });
+
+  it('exports no outbox relay or ID constructor yet: nothing outside xhis-core has needed one', () => {
+    // A deliberate omission, not an oversight. If a real caller needs one,
+    // export it in the same change and delete this assertion.
+    const names = Object.keys(clinical);
+    expect(names.filter((name) => /relay/i.test(name))).toEqual([]);
   });
 });

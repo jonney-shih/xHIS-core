@@ -10,10 +10,11 @@
 // cycle undersells what actually happens across a real workflow, e.g.
 // outpatient's check-in -> SOAP note -> finalize -> CPOE order -> complete.
 //
-// The clinical domains come from @xhis/core's second public entry point,
-// @xhis/core/clinical (docs/CPOE_CLIENT_PLAN.md, Decision 1b) -- they are
-// deliberately *not* part of the domain-agnostic root export. The ops domain uses @xhis/xguard's public
-// surface directly, since it *is* meant to be consumed that way.
+// The clinical domains come from @xhis/core's `./clinical` entry point
+// (see that package's clinical.ts) -- the one sanctioned way to
+// reach them; they are deliberately not part of @xhis/core's own
+// domain-agnostic root export. The ops domain uses @xhis/xguard's
+// public surface directly.
 //
 // This is a plain runtime JS script, not TypeScript -- the branded ID
 // types (BedId, LabOrderId, ...) have zero runtime effect, so context
@@ -45,6 +46,16 @@ import {
   toPlanProposal,
 } from '@xhis/core';
 import { createPostgresShell, ensureSchema } from '@xhis/postgres-shell';
+import {
+  createOpsShell,
+  createInMemorySandboxProvisioner,
+  opsEngine,
+  opsInstructionValidators,
+  opsRiskTiers,
+  opsVerifier,
+  EXAMPLE_opsApprovalPolicy,
+} from '@xhis/xguard';
+
 import {
   patientEngine,
   patientInstructionValidators,
@@ -102,26 +113,6 @@ import {
   emergencyRiskTiers,
   EXAMPLE_emergencyApprovalPolicy,
 } from '@xhis/core/clinical';
-import {
-  createOpsShell,
-  createInMemorySandboxProvisioner,
-  opsEngine,
-  opsInstructionValidators,
-  opsRiskTiers,
-  opsVerifier,
-  EXAMPLE_opsApprovalPolicy,
-} from '@xhis/xguard';
-
-
-
-
-
-
-
-
-
-
-
 
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 const ask = (question) => rl.question(question);

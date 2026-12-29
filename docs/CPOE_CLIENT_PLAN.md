@@ -95,12 +95,16 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
 
 1. ~~**Clinical export seam** (Decision 1b) + extend the architecture
    guard so the new entry point is the *only* sanctioned path.~~
-   **Done:** `@xhis/core/clinical` (`src/clinical.ts`, re-exports only),
-   guarded by `tests/architecture/clinicalEntryPoint.guard.test.ts`;
-   `scripts/roleplay-cli.mjs` migrated off its `dist/` deep imports.
-   When `xhis-api` is created, add it to the guard's `CLINICAL_CONSUMERS`
-   and give it its own `coreBoundary.guard.test.ts` that allows exactly
-   `@xhis/core/clinical`.
+   **Done** (merged to `master` as #66): `@xhis/core/clinical`
+   (`src/clinical.ts`, re-exports only), guarded by
+   `tests/architecture/clinicalEntryPoint.guard.test.ts`;
+   `scripts/roleplay-cli.mjs` migrated off its `dist/` deep imports. The
+   guard also keeps an allow-list (`CLINICAL_CONSUMERS`, today only
+   `xhis-api`) of the packages that may import the entry point at all, and
+   `xhis-api` has its own `coreBoundary.guard.test.ts` that allows exactly
+   `@xhis/core` and `@xhis/core/clinical`. The entry point deliberately
+   exports no ID constructors and no outbox relays: nothing outside
+   `xhis-core` has needed either yet; add them when a real caller does.
 2. ~~**`xhis-api` skeleton**: server, config, health check, in-memory
    shell wiring; extend the boundary guard so HTTP frameworks are
    allowed in this package but still banned in `xhis-core`.~~

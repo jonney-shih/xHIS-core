@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "test": "npm run test --workspaces --if-present",
     "benchmark": "npm run benchmark --workspaces --if-present",
+    "pressure-test": "npm run build --workspace=@xhis/postgres-shell && node scripts/postgres-shell-pressure-test.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

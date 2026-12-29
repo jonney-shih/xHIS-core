@@ -7,12 +7,44 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # A real Postgres, not a fake — so packages/postgres-shell/tests/
+    # postgresShellIntegration.test.ts's describe.skipIf(!connectionString)
+    # finally has a connectionString on every run, not just when someone
+    # happens to point it at one by hand. See
+    # docs/DETERMINISTIC_CORE_PATTERN.md's "Resolved: postgres-shell's OCC
+    # proven under real multi-process concurrency, and CI now actually
+    # runs the real-Postgres suite" for why this was a real, previously
+    # unclosed gap.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      XHIS_POSTGRES_TEST_URL: postgresql://xhis_test_app:xhis_test_app@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 'lts/*'
       - run: npm ci
+      # Postgres superusers always bypass row-level security, even with
+      # FORCE ROW LEVEL SECURITY -- that's a hard Postgres rule, not
+      # something a policy can override. The integration suite's RLS
+      # test needs a connection that is neither a superuser nor (via
+      # table ownership) otherwise exempt, so it creates its own schema
+      # as this role rather than as the service container's superuser.
+      - name: Create a non-superuser role for the RLS integration test
+        run: |
+          PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -c \
+            "CREATE ROLE xhis_test_app LOGIN PASSWORD 'xhis_test_app'; GRANT ALL ON SCHEMA public TO xhis_test_app;"
       # Runs the exact same script as the local pre-commit hook
       # (.husky/pre-commit) — one source of truth for "what has to pass,"
       # so CI and local commits can never drift out of sync with each

@@ -20,6 +20,24 @@ export interface OpsCommittedBatch {
  * see every pre-existing integration test under `tests/integration/`,
  * none of which passes this parameter at all.
  */
+/**
+ * A batch whose forwarding to a real action threw part-way through.
+ * `commit()` cannot make several independent cluster calls atomic (a
+ * K8s API call, once made, is not rolled back here), so instead of
+ * silently leaving a half-applied batch with no trace, it records
+ * exactly how far forwarding got before rethrowing: `appliedEffects`
+ * took effect, `failedEffect` threw `error`, and `notAttemptedEffects`
+ * were never tried. A failed batch is never added to `commits`, so
+ * `readLatest()` does not advance past state that was not fully applied.
+ */
+export interface OpsFailedCommit {
+  readonly context: OpsContext;
+  readonly appliedEffects: readonly OpsEffect[];
+  readonly failedEffect: OpsEffect;
+  readonly notAttemptedEffects: readonly OpsEffect[];
+  readonly error: unknown;
+}
+
 export interface OpsClusterActions {
   readonly nodeCordoner?: NodeCordoner;
   readonly containerRestarter?: ContainerRestarter;
@@ -58,23 +76,43 @@ export function createOpsShell(
 ): ImperativeShell<OpsContext, OpsInstruction, OpsEffect> & {
   readonly commits: readonly OpsCommittedBatch[];
   readonly auditLog: readonly AuditRecord<OpsInstruction, OpsEffect>[];
+  readonly failedCommits: readonly OpsFailedCommit[];
 } {
   const commits: OpsCommittedBatch[] = [];
   const auditLog: AuditRecord<OpsInstruction, OpsEffect>[] = [];
+  const failedCommits: OpsFailedCommit[] = [];
 
   return {
     commits,
     auditLog,
+    failedCommits,
     async commit(context, effects) {
-      for (const effect of effects) {
-        if (effect.kind === 'SandboxReprovisioned') {
-          provisioner.reprovision(effect.sandboxId);
-        } else if (effect.kind === 'NodeCordoned' && clusterActions.nodeCordoner) {
-          await clusterActions.nodeCordoner.cordon(effect.nodeId);
-        } else if (effect.kind === 'ContainerRestarted' && clusterActions.containerRestarter) {
-          await clusterActions.containerRestarter.restart(effect.containerId);
-        } else if (effect.kind === 'DeploymentScaled' && clusterActions.deploymentScaler) {
-          await clusterActions.deploymentScaler.scale(effect.deploymentId, effect.replicas);
+      // Effects are forwarded in order and stop at the first failure.
+      // The batch is only recorded in `commits` once every effect was
+      // applied; a partial failure is recorded in `failedCommits`
+      // (what was applied, what failed, what was never attempted) and
+      // rethrown, so a half-applied batch is never silent and never
+      // looks committed.
+      for (const [index, effect] of effects.entries()) {
+        try {
+          if (effect.kind === 'SandboxReprovisioned') {
+            provisioner.reprovision(effect.sandboxId);
+          } else if (effect.kind === 'NodeCordoned' && clusterActions.nodeCordoner) {
+            await clusterActions.nodeCordoner.cordon(effect.nodeId);
+          } else if (effect.kind === 'ContainerRestarted' && clusterActions.containerRestarter) {
+            await clusterActions.containerRestarter.restart(effect.containerId);
+          } else if (effect.kind === 'DeploymentScaled' && clusterActions.deploymentScaler) {
+            await clusterActions.deploymentScaler.scale(effect.deploymentId, effect.replicas);
+          }
+        } catch (error) {
+          failedCommits.push({
+            context,
+            appliedEffects: effects.slice(0, index),
+            failedEffect: effect,
+            notAttemptedEffects: effects.slice(index + 1),
+            error,
+          });
+          throw error;
         }
       }
       commits.push({ context, effects });

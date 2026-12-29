@@ -156,9 +156,10 @@ The dependency direction is one-way and enforced in both directions:
 - **One sanctioned second entry point: `@xhis/core/clinical`**
   (`packages/xhis-core/src/clinical.ts`). The root export stays
   domain-agnostic; the 11 example clinical domains (engine, validators,
-  verifier, risk tiers, approval policy, types, ID constructors),
-  `actHuman`/`resolveActorForInstructions`, and the CPOE outbox relays
-  are reachable only through this file, which is re-exports only. A
+  verifier, risk tiers, approval policy, types) and
+  `actHuman`/`resolveActorForInstructions` are reachable only through
+  this file, which is re-exports only. It exports no ID constructors and
+  no outbox relays yet: add one when a real caller needs it. A
   *clinical* consumer (today: only `xhis-api`) imports it;
   non-clinical siblings (`@xhis/xguard`, `@xhis/postgres-shell`,
   `@xhis/ldap-identity`) must not. `src/index.ts` must never re-export
@@ -172,6 +173,19 @@ Both directions are CI-enforced by
 the same "turn a convention into something CI actually checks" move
 `hybridArchitectureBoundary.guard.test.ts` already made for guardrails
 1–3.
+
+### Entry points into `@xhis/core`
+
+`@xhis/core` has exactly two public entry points (its `package.json`
+`exports` map): the domain-agnostic root (`@xhis/core`) and
+`@xhis/core/clinical` (`src/clinical.ts`), which re-exports the example
+clinical domains and the `actHuman` write path — re-exports only, no
+logic. A sibling package that needs a clinical domain imports from
+`@xhis/core/clinical`; never a deep `dist/`/`src/` path.
+`@xhis/xguard` must not import `@xhis/core/clinical` at all.
+CI-enforced by
+[`packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts`](packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts)
+and `coreBoundary.guard.test.ts`.
 
 ## Rules for future code generation
 
