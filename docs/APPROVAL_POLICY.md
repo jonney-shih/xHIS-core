@@ -53,7 +53,9 @@ be supplied, reviewed and traced. **It does not contain the policy.**
 
 The role names above are **placeholders**: they must be the role names
 your identity provider actually returns (for LDAP, the values in the
-group-to-role map of `@xhis/ldap-identity`). Rules enforced when the file
+group-to-role file `XHIS_LDAP_GROUP_ROLE_MAP_FILE`; at startup `xhis-api`
+prints any role the two files spell differently, advisory only because a
+read-only role legitimately appears in no tier). Rules enforced when the file
 is read:
 
 - all four top-level keys are required, and no others are allowed;

@@ -69,9 +69,16 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   /** Liveness: the process is up and the event loop is turning. Touches nothing else. */
   app.get('/healthz', () => ({ status: 'ok' }));
 
-  /** Readiness: can the API reach the state it would write to? */
+  /** Readiness: can the API reach the state it would write to, and can it
+   * still tell who holds which role? An instance that cannot answer the
+   * second would refuse every caller, so it must not look ready. The
+   * response never says which dependency failed; the log does. */
   app.get('/readyz', async (request, reply) => {
     try {
+      if (!services.identityReady()) {
+        request.log.error('readiness check failed: the identity source cannot answer (stale or never loaded)');
+        return reply.status(503).send({ status: 'unavailable' });
+      }
       await services.outpatientShell.readLatest();
       return { status: 'ready' };
     } catch (error) {

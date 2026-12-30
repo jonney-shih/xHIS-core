@@ -23,6 +23,21 @@ export type OutpatientShell = ImperativeShell<
 >;
 
 /**
+ * Where role lookups come from, and whether that source can answer right
+ * now. A source that cannot (a directory snapshot gone stale) is reported
+ * by `/readyz`, so an orchestrator stops sending it traffic.
+ */
+export interface IdentitySource {
+  readonly provider: IdentityProvider;
+  readonly ready: () => boolean;
+}
+
+/** DEV ONLY: a fixed list held in memory, always ready. */
+export function createDevIdentitySource(identities: readonly Identity[]): IdentitySource {
+  return { provider: createInMemoryIdentityProvider(identities), ready: () => true };
+}
+
+/**
  * What the HTTP layer is allowed to depend on. Handlers receive this
  * interface, never a concrete shell, so swapping the in-memory shell for
  * `@xhis/postgres-shell` is a change to the composition root alone
@@ -33,6 +48,9 @@ export interface ApiServices {
   /** Who holds which roles. Authentication says who the caller is; this
    * says what they may be. */
   readonly identityProvider: IdentityProvider;
+  /** False while `identityProvider` cannot be trusted to answer (see
+   * `IdentitySource`); `/readyz` turns this into a 503. */
+  readonly identityReady: () => boolean;
   /**
    * Which roles may issue which risk tier of outpatient instruction.
    * In-memory dev runs default to the core's `EXAMPLE_` policy, a
@@ -57,9 +75,13 @@ export interface ApiServices {
 export function createInMemoryServices(
   identities: readonly Identity[] = [],
   approvalPolicy?: LoadedApprovalPolicy,
+  /** Overrides `identities` when given (e.g. a real directory). */
+  identity?: IdentitySource,
 ): ApiServices {
+  const source = identity ?? createDevIdentitySource(identities);
   return {
-    identityProvider: createInMemoryIdentityProvider(identities),
+    identityProvider: source.provider,
+    identityReady: source.ready,
     outpatientShell: createInMemoryShell<
       OutpatientContext,
       OutpatientInstruction,

@@ -15,6 +15,14 @@ this to a network or put real patient data behind it.**
 | `XHIS_API_PORT` | `3000` | |
 | `XHIS_API_LOG_LEVEL` | `info` | `fatal` ... `trace`, `silent` |
 | `XHIS_API_DEV_IDENTITIES` | none | DEV ONLY. JSON `[{ "id", "displayName", "roles": [] }]` for the in-memory identity provider. |
+| `XHIS_LDAP_URL` | none (roles come from `XHIS_API_DEV_IDENTITIES`) | `ldaps://host:636`. Setting this, or **any** `XHIS_LDAP_*` variable, makes the whole LDAP block below required and excludes `XHIS_API_DEV_IDENTITIES`. Plain `ldap://` is refused unless `XHIS_LDAP_ALLOW_INSECURE=true`. See *Identities from a directory* below. |
+| `XHIS_LDAP_BIND_DN`, `XHIS_LDAP_BIND_PASSWORD` | required with the URL | A read-only service account. The password is never logged or echoed. |
+| `XHIS_LDAP_BASE_DN` | required with the URL | Search base, e.g. `ou=staff,dc=hospital,dc=local`. |
+| `XHIS_LDAP_GROUP_ROLE_MAP_FILE` | required with the URL | Path of a JSON object `{ "<group DN>": "<role>" }`. |
+| `XHIS_LDAP_USER_FILTER`, `XHIS_LDAP_ID_ATTRIBUTE`, `XHIS_LDAP_DISPLAY_NAME_ATTRIBUTE`, `XHIS_LDAP_GROUP_ATTRIBUTE` | `(objectClass=person)`, `sAMAccountName`, `displayName`, `memberOf` | Active Directory defaults; plain LDAP usually wants `uid` for the id. |
+| `XHIS_LDAP_REFRESH_SECONDS` | `300` | 10-3600. How often the directory is re-read; also the worst-case delay before a revoked role stops working. |
+| `XHIS_LDAP_MAX_CACHE_AGE_SECONDS` | `900` | At least twice the refresh interval, at most 86400. A snapshot older than this is no longer served. |
+| `XHIS_LDAP_ALLOW_INSECURE` | unset | `true` only for a local test directory: allows `ldap://`, whose bind password crosses the network unencrypted. |
 | `XHIS_POSTGRES_URL` | none (in-memory shell) | Connection string for `@xhis/postgres-shell`. Setting it requires `XHIS_API_TENANT_ID`. Never logged or echoed in errors. |
 | `XHIS_API_TENANT_ID` | none | 1-128 chars; the tenant every row is scoped to. Required with `XHIS_POSTGRES_URL`. |
 | `XHIS_API_APPROVAL_POLICY_FILE` | none (built-in `EXAMPLE` policy, with a warning) | Path of the institution-approved approval policy (JSON). **Required with `XHIS_POSTGRES_URL`.** A malformed or unreadable file stops startup. See [`docs/APPROVAL_POLICY.md`](../../docs/APPROVAL_POLICY.md). |
@@ -69,13 +77,54 @@ npm run build --workspace=@xhis/api
 npm run --silent mint-token --workspace=@xhis/api -- dr-lin 3600
 ```
 
+## Identities from a directory (LDAP)
+
+With `XHIS_LDAP_URL` set, who holds which role comes from the directory,
+through `@xhis/ldap-identity`, instead of `XHIS_API_DEV_IDENTITIES` (the two
+cannot be combined: there is exactly one source of roles). A person's roles are
+the roles of the directory groups they belong to, per the group-to-role file.
+
+- **Startup.** The group file is read and the directory is loaded once before
+  anything listens. An unreadable file, a wrong URL, password or base DN exits
+  1; the service never starts up and then turns everyone away.
+- **Refresh.** Re-read every `XHIS_LDAP_REFRESH_SECONDS`. A person moved out of
+  a group keeps the role until the next refresh: revocation takes up to one
+  interval, not zero. Pick the interval with that in mind.
+- **Directory outage.** The last good snapshot keeps being served until it is
+  `XHIS_LDAP_MAX_CACHE_AGE_SECONDS` old. After that every request is refused
+  (`403`), and `/readyz` returns `503` so an orchestrator pulls the instance
+  (`/healthz` stays `200`: the process is alive). It heals by itself on the
+  next successful refresh. `/readyz` flips up to about a second before the
+  requests are refused (the request path reads the clock in whole seconds).
+- **Role names must match.** The approval policy and the group file are
+  written by different people and meet only by exact string equality; a typo
+  fails closed and silently. At startup the service prints any role the policy
+  lists that no group grants (nobody can hold it) and any role a group grants
+  that the policy never lists (fine for read-only access, also what a typo looks
+  like). Both are advisory.
+- **Group DNs match exactly** as the directory returns them, case and spacing
+  included. A DN that differs only in case grants nothing.
+
+**Verified** against a throwaway local OpenLDAP 2.6 with the `memberOf`
+overlay: bind, search and `memberOf` mapping, a role revoked in the directory
+reaching the running API within one refresh, a directory outage (readiness
+`503`, requests refused, recovery in under one refresh), and each way of
+failing to start (wrong password, unreachable directory, missing file, half a
+configuration, plain `ldap://`; none printed the password).
+**Not verified against Active Directory**, and two limits are known and open:
+the search is **not paged** (a directory that matches more people than the
+server's per-search limit, commonly 1000 on Active Directory, needs paging
+added to `@xhis/ldap-identity` before this can be trusted at that size), and
+`memberOf` lists direct groups only (nested groups are not expanded).
+
 ## What it does not do yet
 
 No order cancel/amend, no order status after relay (the outbox relays are not
 run by this service). Durable storage exists (`XHIS_POSTGRES_URL`) but **its path
 through this API is untested in the build environment** — only the in-memory
 shell was exercised, so run it against a real database before relying on it.
-The approval policy is the `EXAMPLE_` placeholder, not a real one. Identities
-still come from `XHIS_API_DEV_IDENTITIES` (the LDAP provider is not wired in).
-No real SSO/session management, no need-to-know policy beyond "a known identity
-with a role", and no access audit beyond a structured log line per read.
+Unless `XHIS_API_APPROVAL_POLICY_FILE` is given, the approval policy is the
+`EXAMPLE_` placeholder, not a real one. Roles can come from a directory (below),
+but **who the caller is** is still the stub token: no real SSO/session
+management. No need-to-know policy beyond "a known identity with a role", and
+no access audit beyond a structured log line per read.

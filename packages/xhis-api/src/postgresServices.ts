@@ -1,4 +1,3 @@
-import { createInMemoryIdentityProvider, type Identity } from '@xhis/core';
 import {
   type HumanActionAuditRecord,
   type OutpatientContext,
@@ -7,19 +6,20 @@ import {
 } from '@xhis/core/clinical';
 import { createPostgresShellHandle, isPostgresShellConflict } from '@xhis/postgres-shell';
 import type { LoadedApprovalPolicy } from './approvalPolicy.js';
-import type { ApiServices } from './services.js';
+import type { ApiServices, IdentitySource } from './services.js';
 
 /**
  * Durable services over a real Postgres cluster, via `@xhis/postgres-shell`
  * (which owns the `pg` pool; this package may not import a driver).
  *
- * Identities are still the dev in-memory provider: wiring
- * `@xhis/ldap-identity` is a separate step. Creates the schema if missing.
+ * Who holds which role comes from `identity` -- a real directory in a
+ * deployment (`@xhis/ldap-identity`, composed in `server.ts`). Creates the
+ * schema if missing.
  */
 export async function createPostgresServices(options: {
   readonly connectionString: string;
   readonly tenantId: string;
-  readonly identities: readonly Identity[];
+  readonly identity: IdentitySource;
   /** Required here, not defaulted: durable data is never governed by the placeholder. */
   readonly approvalPolicy: LoadedApprovalPolicy;
 }): Promise<ApiServices> {
@@ -27,7 +27,8 @@ export async function createPostgresServices(options: {
   await handle.ensureSchema();
 
   return {
-    identityProvider: createInMemoryIdentityProvider(options.identities),
+    identityProvider: options.identity.provider,
+    identityReady: options.identity.ready,
     outpatientShell: handle.createShell<
       OutpatientContext,
       OutpatientInstruction,

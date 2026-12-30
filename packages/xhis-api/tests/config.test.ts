@@ -114,4 +114,126 @@ describe('loadConfig', () => {
       expect(JSON.stringify(result)).not.toContain('topsecret');
     });
   });
+  describe('LDAP identities', () => {
+    const base = { XHIS_API_AUTH_SECRET: SECRET };
+    const ldap = {
+      XHIS_LDAP_URL: 'ldaps://dc.hospital.local:636',
+      XHIS_LDAP_BIND_DN: 'cn=svc-xhis,ou=service,dc=hospital,dc=local',
+      XHIS_LDAP_BIND_PASSWORD: 'bind-pw-Zq81',
+      XHIS_LDAP_BASE_DN: 'ou=staff,dc=hospital,dc=local',
+      XHIS_LDAP_GROUP_ROLE_MAP_FILE: 'groups.json',
+    };
+
+    it('is absent unless an XHIS_LDAP_* variable is set', () => {
+      expect(JSON.stringify(loadConfig(base))).not.toContain('ldap');
+    });
+
+    it('reads the required block, with refresh 300s / max age 900s and TLS-only unless told otherwise', () => {
+      expect(loadConfig({ ...base, ...ldap })).toMatchObject({
+        ok: true,
+        value: {
+          ldap: {
+            url: 'ldaps://dc.hospital.local:636',
+            bindDn: 'cn=svc-xhis,ou=service,dc=hospital,dc=local',
+            bindPassword: 'bind-pw-Zq81',
+            baseDn: 'ou=staff,dc=hospital,dc=local',
+            groupRoleMapFile: 'groups.json',
+            refreshIntervalSeconds: 300,
+            maxCacheAgeSeconds: 900,
+            allowInsecure: false,
+          },
+        },
+      });
+    });
+
+    it('passes the optional attribute names through, and leaves the keys out when not given', () => {
+      const plain = loadConfig({ ...base, ...ldap });
+      expect(JSON.stringify(plain)).not.toMatch(/userFilter|idAttribute|displayNameAttribute|groupAttribute/);
+      expect(
+        loadConfig({
+          ...base,
+          ...ldap,
+          XHIS_LDAP_USER_FILTER: '(&(objectClass=person)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))',
+          XHIS_LDAP_ID_ATTRIBUTE: 'uid',
+          XHIS_LDAP_DISPLAY_NAME_ATTRIBUTE: 'cn',
+          XHIS_LDAP_GROUP_ATTRIBUTE: 'isMemberOf',
+        }),
+      ).toMatchObject({
+        ok: true,
+        value: { ldap: { idAttribute: 'uid', displayNameAttribute: 'cn', groupAttribute: 'isMemberOf' } },
+      });
+    });
+
+    it('treats a half-written block as an error naming every missing variable -- never a quiet fall-back to dev identities', () => {
+      const result = loadConfig({ ...base, XHIS_LDAP_URL: ldap.XHIS_LDAP_URL });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        for (const name of ['BIND_DN', 'BIND_PASSWORD', 'BASE_DN', 'GROUP_ROLE_MAP_FILE']) {
+          expect(result.error.some((issue) => issue.includes(`XHIS_LDAP_${name}`)), name).toBe(true);
+        }
+      }
+    });
+
+    it('also catches a misspelt URL variable: any other XHIS_LDAP_* setting makes the block mandatory', () => {
+      const { XHIS_LDAP_URL: _omitted, ...withoutUrl } = ldap;
+      const result = loadConfig({ ...base, ...withoutUrl, XHIS_LDAP_URI: ldap.XHIS_LDAP_URL });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.some((issue) => issue.includes('XHIS_LDAP_URL'))).toBe(true);
+    });
+
+    it('refuses plain ldap:// (the bind password would cross the network unencrypted) unless explicitly allowed', () => {
+      const plainUrl = { ...ldap, XHIS_LDAP_URL: 'ldap://localhost:389' };
+      expect(loadConfig({ ...base, ...plainUrl }).ok).toBe(false);
+      expect(loadConfig({ ...base, ...plainUrl, XHIS_LDAP_ALLOW_INSECURE: 'false' }).ok).toBe(false);
+      expect(loadConfig({ ...base, ...plainUrl, XHIS_LDAP_ALLOW_INSECURE: 'true' })).toMatchObject({
+        ok: true,
+        value: { ldap: { allowInsecure: true } },
+      });
+    });
+
+    it('rejects anything that is not an ldap(s) URL, and never echoes a URL that carries credentials', () => {
+      for (const bad of ['http://dc.hospital.local', 'dc.hospital.local', 'not a url']) {
+        expect(loadConfig({ ...base, ...ldap, XHIS_LDAP_URL: bad }).ok, bad).toBe(false);
+      }
+      const result = loadConfig({ ...base, ...ldap, XHIS_LDAP_URL: 'ldap://svc:url-embedded-pw@dc.hospital.local' });
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain('url-embedded-pw');
+    });
+
+    it('bounds the refresh interval and the cache age, and requires the age to allow one missed refresh', () => {
+      for (const bad of ['9', '3601', 'abc', '1.5', '-5']) {
+        expect(loadConfig({ ...base, ...ldap, XHIS_LDAP_REFRESH_SECONDS: bad }).ok, `refresh ${bad}`).toBe(false);
+      }
+      expect(loadConfig({ ...base, ...ldap, XHIS_LDAP_MAX_CACHE_AGE_SECONDS: '86401' }).ok).toBe(false);
+      // Default refresh is 300s, so an age below 600s leaves no room for a single failed refresh.
+      expect(loadConfig({ ...base, ...ldap, XHIS_LDAP_MAX_CACHE_AGE_SECONDS: '599' }).ok).toBe(false);
+      expect(loadConfig({ ...base, ...ldap, XHIS_LDAP_MAX_CACHE_AGE_SECONDS: '600' }).ok).toBe(true);
+      expect(
+        loadConfig({ ...base, ...ldap, XHIS_LDAP_REFRESH_SECONDS: '60', XHIS_LDAP_MAX_CACHE_AGE_SECONDS: '120' }),
+      ).toMatchObject({ ok: true, value: { ldap: { refreshIntervalSeconds: 60, maxCacheAgeSeconds: 120 } } });
+    });
+
+    it('cannot be combined with dev identities: there is exactly one source of roles', () => {
+      const result = loadConfig({
+        ...base,
+        ...ldap,
+        XHIS_API_DEV_IDENTITIES: '[{"id":"dr-lin","displayName":"Dr. Lin","roles":["physician"]}]',
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.some((issue) => issue.includes('XHIS_API_DEV_IDENTITIES'))).toBe(true);
+    });
+
+    it('never echoes the bind password, however the block is wrong', () => {
+      const result = loadConfig({
+        ...base,
+        ...ldap,
+        XHIS_LDAP_URL: 'http://wrong',
+        XHIS_LDAP_BASE_DN: '',
+        XHIS_LDAP_REFRESH_SECONDS: 'x',
+        XHIS_API_PORT: 'nope',
+      });
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain('bind-pw-Zq81');
+    });
+  });
 });

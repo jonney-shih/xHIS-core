@@ -33,8 +33,10 @@ something this package has ever needed.
 clinical domains (Fastify). It holds no domain logic: it authenticates,
 translates requests into instructions, and hands them to
 `actHuman()`/`act()`. It is the only package allowed to import
-`@xhis/core/clinical`, and it must not import a database driver — see
-[`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
+`@xhis/core/clinical`, and it must not import a database driver or a directory
+(LDAP) client library — persistence and roles come through
+`@xhis/postgres-shell` and `@xhis/ldap-identity`, composed only in
+`server.ts` — see [`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
 
 `packages/xhis-client` (`@xhis/client`) is the first **client-side**
 package: the physician's CPOE screens (React + Vite). It talks to

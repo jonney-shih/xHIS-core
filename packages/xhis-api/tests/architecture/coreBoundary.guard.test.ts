@@ -28,6 +28,13 @@ const BANNED: readonly { readonly label: string; readonly pattern: RegExp }[] = 
     label: 'a database driver import',
     pattern: /from\s+['"](pg|mysql2?|mongodb|better-sqlite3|sqlite3|prisma|@prisma\/client|typeorm|knex)['"]/,
   },
+  {
+    // The directory client lives in @xhis/ldap-identity, which this package
+    // composes in server.ts; a raw LDAP library here would be a second,
+    // unreviewed way to decide who holds a role.
+    label: 'a directory (LDAP) client library import',
+    pattern: /from\s+['"](ldapts|ldapjs|ldap-client|activedirectory2?)['"]/,
+  },
   { label: 'a React import', pattern: /from\s+['"]react(-dom)?['"]/ },
   { label: 'a DOM document API call', pattern: /\bdocument\.\w/ },
   { label: 'a DOM window API call', pattern: /\bwindow\.\w/ },
@@ -63,13 +70,16 @@ describe('xhis-api boundary guard', () => {
   });
 
   it('the patterns actually fire (guards against a regex that silently matches nothing)', () => {
-    const [deep, , relative, driver] = BANNED;
+    const [deep, , relative, driver, directory] = BANNED;
     expect(deep!.pattern.test("import x from '@xhis/core/dist/agentic/shell/act.js';")).toBe(true);
     expect(deep!.pattern.test("import x from '@xhis/core/clinical';")).toBe(false);
     expect(relative!.pattern.test("import x from '../../xhis-core/src/index.js';")).toBe(true);
     expect(driver!.pattern.test("import { Pool } from 'pg';")).toBe(true);
     // Persistence goes through the shell package, which is allowed; the driver behind it is not.
     expect(driver!.pattern.test("import { createPostgresShellHandle } from '@xhis/postgres-shell';")).toBe(false);
+    expect(directory!.pattern.test("import { Client } from 'ldapts';")).toBe(true);
+    // Composing the identity package is the sanctioned route; the library behind it is not.
+    expect(directory!.pattern.test("import { createLdapDirectoryClient } from '@xhis/ldap-identity';")).toBe(false);
     const fromBody = BANNED.find((b) => b.label.startsWith('an actor id read from the request body'))!;
     expect(fromBody.pattern.test('const actor = request.body.actorId;')).toBe(true);
     expect(fromBody.pattern.test('const who = request.query.actor;')).toBe(true);

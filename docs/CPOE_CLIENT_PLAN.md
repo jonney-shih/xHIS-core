@@ -149,7 +149,8 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    `postgresShellIntegration` and a manual order against a real database
    before relying on it. **The approval policy is the `EXAMPLE_` placeholder**
    (it lets a charge nurse place orders), not a real one. Not done: order
-   status after relay, cancel/amend, identities from LDAP.
+   status after relay, cancel/amend. (Identities from LDAP have since been
+   wired into `xhis-api`; see its README, *Identities from a directory*.)
 5. ~~**`xhis-client` skeleton + first screen:** pick a checked-in
    encounter → compose a lab order → submit → show committed/rejected
    and, later, relayed status. Lab first (smallest payload: `testCode`).~~
