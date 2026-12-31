@@ -111,11 +111,18 @@ reaching the running API within one refresh, a directory outage (readiness
 `503`, requests refused, recovery in under one refresh), and each way of
 failing to start (wrong password, unreachable directory, missing file, half a
 configuration, plain `ldap://`; none printed the password).
-**Not verified against Active Directory**, and two limits are known and open:
-the search is **not paged** (a directory that matches more people than the
-server's per-search limit, commonly 1000 on Active Directory, needs paging
-added to `@xhis/ldap-identity` before this can be trusted at that size), and
+**Not verified against Active Directory**, and one limit is known and open:
 `memberOf` lists direct groups only (nested groups are not expanded).
+
+The directory search is **paged** (RFC 2696, 500 entries per page, so under
+Active Directory's usual 1000 per-search limit). A directory larger than the
+server's limit is read in full; before paging, such a directory made every
+refresh fail with a size-limit error (loud, not a silent truncation). This was
+checked against a throwaway OpenLDAP whose per-search limit was lowered to 10
+with 40 people in it: the unpaged search failed, the paged one returned all 40
+with no repeats at page sizes 1, 7, 10 and the default. It has **not** been
+run against a real directory of 1000+ people. If any page fails, the whole
+refresh fails and the previous snapshot is kept; a partial list is never used.
 
 ## What it does not do yet
 

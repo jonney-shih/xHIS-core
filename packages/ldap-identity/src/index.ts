@@ -6,7 +6,7 @@
  */
 
 export type { DirectoryClient, DirectoryEntry } from './directoryClient.js';
-export { createLdapDirectoryClient, type LdapConnectionOptions } from './ldapDirectoryClient.js';
+export { createLdapDirectoryClient, DEFAULT_LDAP_PAGE_SIZE, type LdapConnectionOptions } from './ldapDirectoryClient.js';
 export { mapGroupsToRoles, type GroupToRoleMap } from './roleMapping.js';
 export {
   createLdapIdentityProvider,

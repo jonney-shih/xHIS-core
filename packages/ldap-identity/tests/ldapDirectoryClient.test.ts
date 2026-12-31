@@ -24,6 +24,7 @@ const searchCalls: Array<{ baseDn: string; options: unknown }> = [];
 let unbindCalls = 0;
 let searchResult: { searchEntries: Record<string, unknown>[] } = { searchEntries: [] };
 let bindShouldThrow: Error | undefined;
+let searchShouldThrow: Error | undefined;
 
 vi.mock('ldapts', () => ({
   Client: class FakeClient {
@@ -36,6 +37,9 @@ vi.mock('ldapts', () => ({
     }
     async search(baseDn: string, options: unknown) {
       searchCalls.push({ baseDn, options });
+      if (searchShouldThrow) {
+        throw searchShouldThrow;
+      }
       return searchResult;
     }
     async unbind() {
@@ -52,6 +56,7 @@ afterEach(() => {
   unbindCalls = 0;
   searchResult = { searchEntries: [] };
   bindShouldThrow = undefined;
+  searchShouldThrow = undefined;
 });
 
 describe('createLdapDirectoryClient', () => {
@@ -74,6 +79,7 @@ describe('createLdapDirectoryClient', () => {
         options: {
           scope: 'sub',
           filter: '(objectClass=person)',
+          paged: { pageSize: 500 },
           attributes: ['sAMAccountName', 'displayName', 'memberOf'],
         },
       },
@@ -97,8 +103,49 @@ describe('createLdapDirectoryClient', () => {
     expect(searchCalls[0]?.options).toEqual({
       scope: 'sub',
       filter: '(objectClass=inetOrgPerson)',
+      paged: { pageSize: 500 },
       attributes: ['uid', 'cn', 'isMemberOf'],
     });
+  });
+
+  it('asks for the configured page size', async () => {
+    const client = createLdapDirectoryClient({
+      url: 'ldaps://dc.hospital.local:636',
+      bindDn: 'cn=svc-xhis,dc=hospital,dc=local',
+      bindPassword: 'super-secret',
+      baseDn: 'ou=staff,dc=hospital,dc=local',
+      pageSize: 250,
+    });
+
+    await client.fetchAllEntries();
+
+    expect(searchCalls[0]?.options).toMatchObject({ paged: { pageSize: 250 } });
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, 100_001])('refuses page size %s before connecting to anything', (pageSize) => {
+    expect(() =>
+      createLdapDirectoryClient({
+        url: 'ldaps://dc.hospital.local:636',
+        bindDn: 'cn=svc-xhis,dc=hospital,dc=local',
+        bindPassword: 'super-secret',
+        baseDn: 'ou=staff,dc=hospital,dc=local',
+        pageSize,
+      }),
+    ).toThrow(RangeError);
+    expect(bindCalls).toEqual([]);
+  });
+
+  it('never returns a partial list: a search that fails part-way fails the whole call, and still unbinds', async () => {
+    searchShouldThrow = new Error('page 3 failed');
+    const client = createLdapDirectoryClient({
+      url: 'ldaps://dc.hospital.local:636',
+      bindDn: 'cn=svc-xhis,dc=hospital,dc=local',
+      bindPassword: 'super-secret',
+      baseDn: 'ou=staff,dc=hospital,dc=local',
+    });
+
+    await expect(client.fetchAllEntries()).rejects.toThrow('page 3 failed');
+    expect(unbindCalls).toBe(1);
   });
 
   it('maps a search entry into a DirectoryEntry, normalizing a multi-valued memberOf array', async () => {

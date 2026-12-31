@@ -21,7 +21,17 @@ export interface LdapConnectionOptions {
    * Directory and most plain LDAP setups with the memberOf overlay.
    * Default `"memberOf"`. */
   readonly groupAttribute?: string;
+  /** How many entries to ask the server for per page (RFC 2696 Simple
+   * Paged Results). The search always pages: a directory that matches
+   * more people than the server's per-search limit (Active Directory:
+   * 1000 by default) is read page by page instead of failing with a
+   * size-limit error. Must be a whole number from 1 to 100000; keep it
+   * under the server's limit. Default `500`. */
+  readonly pageSize?: number;
 }
+
+export const DEFAULT_LDAP_PAGE_SIZE = 500;
+const MAX_LDAP_PAGE_SIZE = 100_000;
 
 function toStringArray(value: unknown): string[] {
   if (value === undefined || value === null) {
@@ -50,6 +60,12 @@ function toSingleString(value: unknown, fallback: string): string {
  * `packages/xguard/src/cluster/kubernetesNodeCordoner.ts`'s own doc
  * comment).
  *
+ * The search is paged (`paged: { pageSize }`, default 500): `ldapts`
+ * follows the server's page cookie until the directory says it is done,
+ * so a directory larger than the server's per-search limit is read in
+ * full. Any page failing fails the whole call -- a partial list is never
+ * returned, because a missing person would silently lose their roles.
+ *
  * A fresh bind + search + unbind on every call, deliberately: this is
  * only ever called from `ldapIdentityProvider.ts`'s `refresh()`,
  * itself invoked on a caller-controlled interval (see that file's own
@@ -63,6 +79,10 @@ export function createLdapDirectoryClient(options: LdapConnectionOptions): Direc
   const displayNameAttribute = options.displayNameAttribute ?? 'displayName';
   const groupAttribute = options.groupAttribute ?? 'memberOf';
   const userFilter = options.userFilter ?? '(objectClass=person)';
+  const pageSize = options.pageSize ?? DEFAULT_LDAP_PAGE_SIZE;
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_LDAP_PAGE_SIZE) {
+    throw new RangeError(`pageSize must be a whole number from 1 to ${MAX_LDAP_PAGE_SIZE}, got ${String(pageSize)}`);
+  }
 
   return {
     async fetchAllEntries(): Promise<readonly DirectoryEntry[]> {
@@ -72,6 +92,7 @@ export function createLdapDirectoryClient(options: LdapConnectionOptions): Direc
         const { searchEntries } = await client.search(options.baseDn, {
           scope: 'sub',
           filter: userFilter,
+          paged: { pageSize },
           attributes: [idAttribute, displayNameAttribute, groupAttribute],
         });
 
