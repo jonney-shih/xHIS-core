@@ -120,9 +120,25 @@ added to `@xhis/ldap-identity` before this can be trusted at that size), and
 ## What it does not do yet
 
 No order cancel/amend, no order status after relay (the outbox relays are not
-run by this service). Durable storage exists (`XHIS_POSTGRES_URL`) but **its path
-through this API is untested in the build environment** — only the in-memory
-shell was exercised, so run it against a real database before relying on it.
+run by this service).
+
+Durable storage (`XHIS_POSTGRES_URL`) is exercised end to end by
+`tests/postgres.integration.test.ts`: an order surviving a restart, the audit
+row under the policy version, tenant isolation, an idempotent retry, and
+concurrent orders (one instance, then two) in which every order answered `201`
+is really stored. It runs whenever `XHIS_POSTGRES_TEST_URL` is set (the CI job
+sets it) and is skipped otherwise. I ran it against PostgreSQL 16 with a
+non-superuser role, as CI does; it has not been run against a hospital's own
+database. **Commit and audit are two separate transactions** (`actHuman` commits,
+then records the audit row), so a process that dies between them leaves a
+committed order with no audit record. That is untested and not fixed here: it
+needs the shell to commit both at once.
+
+Every request opens its own shell (`ApiServices.openShell`). The Postgres shell
+numbers a commit from the version its own last read saw, so one shell shared by
+overlapping requests silently loses orders; the integration test found exactly
+that in the first version of this wiring.
+
 Unless `XHIS_API_APPROVAL_POLICY_FILE` is given, the approval policy is the
 `EXAMPLE_` placeholder, not a real one. Roles can come from a directory (below),
 but **who the caller is** is still the stub token: no real SSO/session

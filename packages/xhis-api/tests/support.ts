@@ -44,7 +44,7 @@ export async function makeApp(
   const shell = newShell();
   const services: ApiServices = {
     ...createInMemoryServices(options.identities ?? [PHYSICIAN, PHARMACIST, NO_ROLES]),
-    outpatientShell: shell,
+    openShell: () => shell,
     ...options.overrides,
   };
   if (options.context) {

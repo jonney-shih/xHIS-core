@@ -135,7 +135,7 @@ export function registerOrderRoutes(scope: FastifyInstance, services: ApiService
       // actHuman re-executes against the latest committed state; capture
       // the typed domain error from that exact evaluation.
       const seen: { error?: OutpatientError } = {};
-      const shell = services.outpatientShell;
+      const shell = services.openShell();
 
       let outcome;
       try {

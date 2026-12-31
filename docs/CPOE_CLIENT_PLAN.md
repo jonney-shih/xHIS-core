@@ -131,7 +131,11 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
 4. ~~**`POST …/orders`** end to end against Postgres (reuse the
    `postgresShellIntegration` test support), including the stale-commit
    and unauthorized paths.~~
-   **Done, but only the in-memory path is verified.** `POST /encounters/:id/orders`
+   **Done; the Postgres path is covered by `packages/xhis-api/tests/postgres.integration.test.ts`**
+   (run locally on PostgreSQL 16, and wherever `XHIS_POSTGRES_TEST_URL` is set,
+   as CI does). That test found a lost-update bug in the first version of this
+   wiring (one shell shared by overlapping requests); each request now opens
+   its own (`ApiServices.openShell`). `POST /encounters/:id/orders`
    (lab / imaging / pharmacy detail): encounter id from the path only, actor
    from the verified token only, `placedAt` stamped by the server clock; a body
    that tries to set `actorId`, `placedAt`, `encounterId` or `kind` is a 400.
@@ -144,10 +148,9 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    race is 409 `conflict`; any other storage failure is a bare 500. Setting
    `XHIS_POSTGRES_URL` + `XHIS_API_TENANT_ID` selects `@xhis/postgres-shell`
    (via the new `createPostgresShellHandle`); otherwise the in-memory shell is
-   used and the server warns on stderr. **Not verified here: the Postgres path
-   itself** (no database in the build environment) — run
-   `postgresShellIntegration` and a manual order against a real database
-   before relying on it. **The approval policy is the `EXAMPLE_` placeholder**
+   used and the server warns on stderr. **Not verified: a hospital's own
+   database**, and a crash between the commit and its audit row (they are two
+   transactions). **The approval policy is the `EXAMPLE_` placeholder**
    (it lets a charge nurse place orders), not a real one. Not done: order
    status after relay, cancel/amend. (Identities from LDAP have since been
    wired into `xhis-api`; see its README, *Identities from a directory*.)

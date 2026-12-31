@@ -69,6 +69,14 @@ describe('xhis-api boundary guard', () => {
     expect(offenders).toEqual([]);
   });
 
+  it("package.json lists no database or directory driver as a runtime dependency (pg is allowed as a devDependency, for the integration test only)", () => {
+    const manifest = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+    };
+    const banned = /^(pg|mysql2?|mongodb|better-sqlite3|sqlite3|prisma|@prisma\/client|typeorm|knex|ldapts|ldapjs|ldap-client|activedirectory2?)$/;
+    expect(Object.keys(manifest.dependencies ?? {}).filter((name) => banned.test(name))).toEqual([]);
+  });
+
   it('the patterns actually fire (guards against a regex that silently matches nothing)', () => {
     const [deep, , relative, driver, directory] = BANNED;
     expect(deep!.pattern.test("import x from '@xhis/core/dist/agentic/shell/act.js';")).toBe(true);

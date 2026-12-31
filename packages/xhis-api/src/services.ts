@@ -44,7 +44,23 @@ export function createDevIdentitySource(identities: readonly Identity[]): Identi
  * (`CLAUDE.md`: implement against the `ImperativeShell` seam).
  */
 export interface ApiServices {
-  readonly outpatientShell: OutpatientShell;
+  /**
+   * A shell for ONE request -- call it once per request and use that one
+   * shell for the whole read-then-commit. Never keep the result, never
+   * share it between requests.
+   *
+   * Why: the Postgres shell remembers the version its last `readLatest()`
+   * saw and commits the next one. Share one shell between overlapping
+   * requests and the second request's commit is numbered from the first
+   * request's newer read: it silently overwrites the first order with a
+   * state computed before that order existed, and the first caller has
+   * already been told "placed". Found by `postgres.integration.test.ts`.
+   * With a shell per request the second commit is numbered from its own
+   * read, collides on the version, and the caller is told to retry (409).
+   * The in-memory shell holds all of its state itself, so it hands back the
+   * same one every time.
+   */
+  readonly openShell: () => OutpatientShell;
   /** Who holds which roles. Authentication says who the caller is; this
    * says what they may be. */
   readonly identityProvider: IdentityProvider;
@@ -79,15 +95,16 @@ export function createInMemoryServices(
   identity?: IdentitySource,
 ): ApiServices {
   const source = identity ?? createDevIdentitySource(identities);
+  const shell = createInMemoryShell<
+    OutpatientContext,
+    OutpatientInstruction,
+    OutpatientEffect,
+    HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
+  >();
   return {
     identityProvider: source.provider,
     identityReady: source.ready,
-    outpatientShell: createInMemoryShell<
-      OutpatientContext,
-      OutpatientInstruction,
-      OutpatientEffect,
-      HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
-    >(),
+    openShell: () => shell,
     outpatientApprovalPolicy: approvalPolicy?.policy ?? EXAMPLE_outpatientApprovalPolicy,
     outpatientApprovalPolicyVersion: approvalPolicy?.version ?? EXAMPLE_POLICY_VERSION,
     isCommitConflict: () => false,

@@ -25,10 +25,10 @@ describe('buildApp', () => {
   it('GET /readyz is 503 when the shell cannot be read, without leaking why', async () => {
     const services: ApiServices = {
       ...createInMemoryServices(),
-      outpatientShell: {
-        ...createInMemoryServices().outpatientShell,
+      openShell: () => ({
+        ...createInMemoryServices().openShell(),
         readLatest: () => Promise.reject(new Error('connect ECONNREFUSED 10.0.0.5:5432 password=hunter2')),
-      },
+      }),
     };
     const app = buildApp({ services, auth: { secret: SECRET } });
     const response = await app.inject({ method: 'GET', url: '/readyz' });

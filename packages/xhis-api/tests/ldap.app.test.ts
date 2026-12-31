@@ -49,7 +49,7 @@ async function setup(initial: readonly DirectoryEntry[]) {
     onRefreshError: () => undefined,
   });
   const services = createInMemoryServices([], undefined, { provider: identity.provider, ready: identity.ready });
-  await services.outpatientShell.commit(context, []);
+  await services.openShell().commit(context, []);
   const app = buildApp({ services, auth: { secret: SECRET }, clock: () => new Date() });
   return {
     app,
@@ -85,7 +85,7 @@ describe('xhis-api with directory-backed identities', () => {
     const placed = await t.app.inject({ method: 'POST', url: '/encounters/e1/orders', headers: bearer('dr-lin'), payload: labOrder });
     expect(placed.statusCode).toBe(201);
     // The in-memory shell exposes its audit log; the ImperativeShell type does not.
-    const audit = (t.services.outpatientShell as unknown as { auditLog: readonly unknown[] }).auditLog;
+    const audit = (t.services.openShell() as unknown as { auditLog: readonly unknown[] }).auditLog;
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ outcome: 'committed', actor: { approverId: 'dr-lin', approverRole: 'physician' } });
 

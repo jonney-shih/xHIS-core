@@ -31,7 +31,7 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
       },
     },
     async (request) => {
-      const context = (await services.outpatientShell.readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
+      const context = (await services.openShell().readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
       const { status, limit, offset } = request.query;
       request.log.info({ event: 'read', actorId: request.actorId, resource: 'encounters' }, 'encounter list read');
       return listEncounters(context, { ...(status !== undefined && { status }), limit, offset });
@@ -50,7 +50,7 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
       },
     },
     async (request, reply) => {
-      const context = (await services.outpatientShell.readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
+      const context = (await services.openShell().readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
       const detail = getEncounterDetail(context, request.params.id);
       if (!detail) {
         return reply.status(404).send({ error: { code: 'not_found' } });

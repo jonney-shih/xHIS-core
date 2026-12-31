@@ -79,7 +79,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         request.log.error('readiness check failed: the identity source cannot answer (stale or never loaded)');
         return reply.status(503).send({ status: 'unavailable' });
       }
-      await services.outpatientShell.readLatest();
+      await services.openShell().readLatest();
       return { status: 'ready' };
     } catch (error) {
       request.log.error({ err: error }, 'readiness check failed');

@@ -29,12 +29,14 @@ export async function createPostgresServices(options: {
   return {
     identityProvider: options.identity.provider,
     identityReady: options.identity.ready,
-    outpatientShell: handle.createShell<
-      OutpatientContext,
-      OutpatientInstruction,
-      OutpatientEffect,
-      HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
-    >(),
+    // A new shell per call, on purpose: see `ApiServices.openShell`.
+    openShell: () =>
+      handle.createShell<
+        OutpatientContext,
+        OutpatientInstruction,
+        OutpatientEffect,
+        HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
+      >(),
     outpatientApprovalPolicy: options.approvalPolicy.policy,
     outpatientApprovalPolicyVersion: options.approvalPolicy.version,
     isCommitConflict: isPostgresShellConflict,

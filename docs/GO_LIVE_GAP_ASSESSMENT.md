@@ -25,7 +25,7 @@
 | A2 | **没有 HTTP/API、没有客户端** | `CPOE_CLIENT_PLAN.md` 第 2–7 步未开始。目前唯一的交互面是 `roleplay-cli.mjs` 演示脚本。 | P0 |
 | A3 | **没有真实认证/会话** | `IdentityProvider` 只能把"已声明的 actorId"解析成角色。LDAP 实现已有（#61），`xhis-api` 现在也能从目录取角色（`XHIS_LDAP_*`，见其 README；只对本地 OpenLDAP 验证过，**没有对 Active Directory 验证，搜索未分页**），但没有任何东西确认调用者是谁（token/session/SSO，目前仍是 stub）。 | P0 |
 | A4 | **所有 `ApprovalPolicy` 都是 `EXAMPLE_` 占位** | `AGENTIC_LAYER.md` 明说"ships no production-ready ApprovalPolicy for any domain"。谁起草、谁签核、如何留档，都未设计。**机制已补一部分**：`xhis-api` 可从部署提供的文件载入政策、启动时严格校验、持久化部署必须提供，并把政策版本写进每笔审计（见 `APPROVAL_POLICY.md`）。**政策内容本身仍是院方的决定，尚未提供**，所以这一项仍是 P0。 | P0 |
-| A5 | **审计的完整性与存放未定** | 人工路径与 agentic 路径的审计是否合并同一个 store，文档标注 Still open。法规对病历修改痕迹、保存年限的要求**待确认**。 | P0 |
+| A5 | **审计的完整性与存放未定** | 人工路径与 agentic 路径的审计是否合并同一个 store，文档标注 Still open。法规对病历修改痕迹、保存年限的要求**待确认**。另：`actHuman` 先提交、后写审计，是两个独立事务，进程恰好在两者之间崩溃会留下**有医令、无审计**的状态（读代码得出，未测试）。 | P0 |
 | A6 | **没有运行层** | outbox relay 只是函数，没有 scheduler/服务去定期调用，没有重试、死信、监控。CPOE 订单"已下但检验科/药局还没收到"的状态无法呈现。 | P0 |
 | A7 | **术语与编码缺失** | `testCode`、`medicationCode`、`modality` 都是自由字符串，没有对应 LOINC、药品代码（健保/ATC）、检查码、ICD。**待确认**：本院采用哪套。 | P1 |
 | A8 | **PII 保护很窄** | 现有 PDPA 规则（`createRationalePiiScanVerifier`）只扫 agent 提案的 rationale 文字，不是数据层面的个资保护、存取记录或脱敏。个资法/医疗法合规**待确认**。 | P1 |
