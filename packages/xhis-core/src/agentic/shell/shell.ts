@@ -42,6 +42,25 @@ export interface ImperativeShell<TCtx, TInstruction extends Kinded, TEffect, TAu
   commit(context: TCtx, effects: readonly TEffect[]): void | Promise<void>;
   recordAudit(record: TAuditRecord): void | Promise<void>;
   /**
+   * Optional: write the committed state and the audit record that
+   * describes it **together, or not at all** -- one transaction in a
+   * database, say. Callers (`act()`, `actHuman()`) use it, when present,
+   * for an outcome that commits; without it they call `commit` and then
+   * `recordAudit`, which are two separate writes, so a crash (or a
+   * failing audit write) in between leaves a committed change with no
+   * audit record. A shell that cannot make both durable together simply
+   * omits this method and keeps that behaviour; nothing about it is
+   * required of an implementation.
+   *
+   * Contract: if it throws, neither the state nor the audit record was
+   * written, and it fails the way `commit` does for the same reason (a
+   * lost optimistic-concurrency race throws the shell's conflict error,
+   * exactly as `commit` would). An outcome that does not commit
+   * (unauthorized, rejected, held) still goes through `recordAudit`
+   * alone -- there is no state to write with it.
+   */
+  commitAndAudit?(context: TCtx, effects: readonly TEffect[], record: TAuditRecord): void | Promise<void>;
+  /**
    * The context as of the most recently committed batch, or `undefined`
    * if nothing has ever been committed. Added so `act()` can re-check a
    * proposal against reality immediately before writing — see

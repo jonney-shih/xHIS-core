@@ -70,33 +70,65 @@ export function createPostgresShell<
     },
 
     async commit(context: TCtx, effects: readonly TEffect[]): Promise<void> {
-      await withTenantConnection(pool, tenantId, async (client) => {
-        const baseVersion = lastReadVersion ?? (await currentMaxVersion(client, tenantId));
-        const nextVersion = baseVersion + 1n;
-        try {
-          await client.query(
-            'INSERT INTO xhis_shell_commits (tenant_id, version, context, effects) VALUES ($1, $2, $3::jsonb, $4::jsonb)',
-            [tenantId, nextVersion.toString(), JSON.stringify(context), JSON.stringify(effects)],
-          );
-        } catch (error) {
-          if (isUniqueViolation(error)) {
-            throw new PostgresShellConflictError(tenantId, nextVersion);
-          }
-          throw error;
-        }
-        lastReadVersion = nextVersion;
-      });
+      const nextVersion = await withTenantConnection(pool, tenantId, (client) =>
+        insertCommit(client, tenantId, lastReadVersion, context, effects),
+      );
+      // Only once the transaction has actually committed: a COMMIT that
+      // fails must not leave this instance believing it advanced.
+      lastReadVersion = nextVersion;
     },
 
     async recordAudit(record: TAuditRecord): Promise<void> {
-      await withTenantConnection(pool, tenantId, async (client) => {
-        await client.query('INSERT INTO xhis_shell_audit (tenant_id, record) VALUES ($1, $2::jsonb)', [
-          tenantId,
-          JSON.stringify(record),
-        ]);
+      await withTenantConnection(pool, tenantId, (client) => insertAudit(client, tenantId, record));
+    },
+
+    /**
+     * The state write and its audit record in ONE transaction: both are
+     * stored or neither is. A lost race (a unique violation on the
+     * version) throws `PostgresShellConflictError` and rolls both back,
+     * exactly as `commit` alone would; an audit insert that fails rolls
+     * the state back too, so a committed change can never exist without
+     * its audit record.
+     */
+    async commitAndAudit(context: TCtx, effects: readonly TEffect[], record: TAuditRecord): Promise<void> {
+      const nextVersion = await withTenantConnection(pool, tenantId, async (client) => {
+        const version = await insertCommit(client, tenantId, lastReadVersion, context, effects);
+        await insertAudit(client, tenantId, record);
+        return version;
       });
+      lastReadVersion = nextVersion;
     },
   };
+}
+
+async function insertCommit<TCtx, TEffect>(
+  client: PoolClient,
+  tenantId: string,
+  lastReadVersion: bigint | undefined,
+  context: TCtx,
+  effects: readonly TEffect[],
+): Promise<bigint> {
+  const baseVersion = lastReadVersion ?? (await currentMaxVersion(client, tenantId));
+  const nextVersion = baseVersion + 1n;
+  try {
+    await client.query(
+      'INSERT INTO xhis_shell_commits (tenant_id, version, context, effects) VALUES ($1, $2, $3::jsonb, $4::jsonb)',
+      [tenantId, nextVersion.toString(), JSON.stringify(context), JSON.stringify(effects)],
+    );
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new PostgresShellConflictError(tenantId, nextVersion);
+    }
+    throw error;
+  }
+  return nextVersion;
+}
+
+async function insertAudit(client: PoolClient, tenantId: string, record: unknown): Promise<void> {
+  await client.query('INSERT INTO xhis_shell_audit (tenant_id, record) VALUES ($1, $2::jsonb)', [
+    tenantId,
+    JSON.stringify(record),
+  ]);
 }
 
 async function currentMaxVersion(client: PoolClient, tenantId: string): Promise<bigint> {

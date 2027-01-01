@@ -74,10 +74,7 @@ export async function actHuman<TCtx, TInstruction extends Kinded, TEffect, TErro
     reasons: readonly string[],
     committed?: ExecutionOutcome<TCtx, TEffect>,
   ): Promise<HumanActionOutcome> => {
-    if (committed) {
-      await shell.commit(committed.context, committed.effects);
-    }
-    await shell.recordAudit({
+    const record: HumanActionAuditRecord<TInstruction, TEffect> = {
       instructions,
       outcome,
       reasons,
@@ -85,7 +82,17 @@ export async function actHuman<TCtx, TInstruction extends Kinded, TEffect, TErro
       actor: authorization.kind === 'resolved' ? authorization.approval : undefined,
       ...(policyVersion !== undefined && { policyVersion }),
       recordedAt,
-    });
+    };
+    if (committed && shell.commitAndAudit) {
+      // One write for both, when the shell can: a committed change never
+      // exists without its audit record, or the reverse.
+      await shell.commitAndAudit(committed.context, committed.effects, record);
+      return outcome;
+    }
+    if (committed) {
+      await shell.commit(committed.context, committed.effects);
+    }
+    await shell.recordAudit(record);
     return outcome;
   };
 

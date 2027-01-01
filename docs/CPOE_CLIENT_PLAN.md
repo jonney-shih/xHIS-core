@@ -149,8 +149,9 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    `XHIS_POSTGRES_URL` + `XHIS_API_TENANT_ID` selects `@xhis/postgres-shell`
    (via the new `createPostgresShellHandle`); otherwise the in-memory shell is
    used and the server warns on stderr. **Not verified: a hospital's own
-   database**, and a crash between the commit and its audit row (they are two
-   transactions). **The approval policy is the `EXAMPLE_` placeholder**
+   database**, or a process killed mid-transaction. The order and its audit row
+   are now one transaction on Postgres (`commitAndAudit`); an unstorable audit
+   record rolls the order back, checked against a real Postgres. **The approval policy is the `EXAMPLE_` placeholder**
    (it lets a charge nurse place orders), not a real one. Not done: order
    status after relay, cancel/amend. (Identities from LDAP have since been
    wired into `xhis-api`; see its README, *Identities from a directory*.)

@@ -98,13 +98,13 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
     );
 
   /** One API instance over the database: its own pool and shell, like one server process. */
-  async function boot(tenantId: string, seed = false) {
+  async function boot(tenantId: string, seed = false, policy: LoadedApprovalPolicy = POLICY) {
     if (!tenants.includes(tenantId)) tenants.push(tenantId);
     const services: ApiServices = await createPostgresServices({
       connectionString: connectionString as string,
       tenantId,
       identity: createDevIdentitySource([PHYSICIAN, PHARMACIST]),
-      approvalPolicy: POLICY,
+      approvalPolicy: policy,
     });
     const app = buildApp({ services, auth: { secret: SECRET }, clock: () => new Date(NOW * 1000) });
     // Idempotent: a test may close an instance itself (to simulate a restart)
@@ -167,6 +167,30 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
     expect(audits[1]).toMatchObject({ outcome: 'unauthorized', policyVersion: 'it-policy-7' });
     // Seed commit + the one order. The refused attempt wrote an audit row and no commit.
     expect(await versionsOf(tenantId)).toEqual([1, 2]);
+  });
+
+  it('an order and its audit record are stored together: when the audit cannot be stored, the order is not placed either', async () => {
+    const tenantId = newTenant();
+    // The policy version goes into the audit record and NOT into the order, so
+    // a NUL in it (which jsonb refuses) fails the audit insert alone -- after
+    // the order's own insert in the same transaction already succeeded.
+    const unstorable = { ...POLICY, version: 'it-policy-\u0000' };
+    const broken = await boot(tenantId, true, unstorable);
+
+    const failed = await post(broken.app, lab('ord-1'));
+    expect(failed.statusCode).toBe(500);
+
+    // Not half-written: no order committed, no audit row, version untouched.
+    expect(await versionsOf(tenantId)).toEqual([1]);
+    expect(await auditsOf(tenantId)).toEqual([]);
+    const detail = await broken.app.inject({ method: 'GET', url: '/encounters/e1', headers: bearer(PHYSICIAN.id) });
+    expect(detail.json().orders).toEqual([]);
+
+    // The same order, retried against a healthy instance, is simply placed once.
+    const healthy = await boot(tenantId);
+    expect((await post(healthy.app, lab('ord-1'))).statusCode).toBe(201);
+    expect(await versionsOf(tenantId)).toEqual([1, 2]);
+    expect(await auditsOf(tenantId)).toHaveLength(1);
   });
 
   it('a retry with the same order id after a lost response places nothing twice', async () => {
