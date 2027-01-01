@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal, nothing built.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, step 5 (`xhis-client` skeleton + lab-order screen) done, step 6 half done (imaging order form done; pharmacy form and SOAP screen not started), step 7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -93,21 +93,116 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
 
 ## Build order (each step independently mergeable, `verify` green)
 
-1. **Clinical export seam** (Decision 1b) + extend the architecture
-   guard so the new entry point is the *only* sanctioned path.
-   **Done:** `@xhis/core/clinical` (`src/clinical.ts`), guarded by
-   `clinicalEntryPoint.guard.test.ts`; `roleplay-cli.mjs` now uses it.
-2. **`xhis-api` skeleton**: server, config, health check, in-memory
+1. ~~**Clinical export seam** (Decision 1b) + extend the architecture
+   guard so the new entry point is the *only* sanctioned path.~~
+   **Done** (merged to `master` as #66): `@xhis/core/clinical`
+   (`src/clinical.ts`, re-exports only), guarded by
+   `tests/architecture/clinicalEntryPoint.guard.test.ts`;
+   `scripts/roleplay-cli.mjs` migrated off its `dist/` deep imports. The
+   guard also keeps an allow-list (`CLINICAL_CONSUMERS`, today only
+   `xhis-api`) of the packages that may import the entry point at all, and
+   `xhis-api` has its own `coreBoundary.guard.test.ts` that allows exactly
+   `@xhis/core` and `@xhis/core/clinical`. The entry point deliberately
+   exports no ID constructors and no outbox relays: nothing outside
+   `xhis-core` has needed either yet; add them when a real caller does.
+2. ~~**`xhis-api` skeleton**: server, config, health check, in-memory
    shell wiring; extend the boundary guard so HTTP frameworks are
-   allowed in this package but still banned in `xhis-core`.
-3. **Read endpoints** over `readLatest()`; contract tests.
-4. **`POST …/orders`** end to end against Postgres (reuse the
+   allowed in this package but still banned in `xhis-core`.~~
+   **Done:** `packages/xhis-api` (Fastify 5). `GET /healthz` (liveness),
+   `GET /readyz` (can the shell be read; 503 without leaking why), a stable
+   JSON error shape (500 never carries the error message), env config
+   (`XHIS_API_HOST` default `127.0.0.1`, `XHIS_API_PORT`, `XHIS_API_LOG_LEVEL`)
+   validated before listening, and an in-memory outpatient shell behind an
+   `ApiServices` interface so step 4 swaps in `@xhis/postgres-shell` in
+   `server.ts` only. Its own `coreBoundary.guard.test.ts` allows only
+   `@xhis/core` and `@xhis/core/clinical` and bans DB drivers and client
+   code; `hybridArchitectureBoundary.guard.test.ts` still bans `fastify`
+   under `xhis-core/src`. No domain routes and no authentication yet.
+3. ~~**Read endpoints** over `readLatest()`; contract tests.~~
+   **Done, behind a stub auth** (built first, so no endpoint ever existed
+   unauthenticated): `GET /whoami`, `GET /encounters`, `GET /encounters/:id`.
+   Stub token `xhis1.<payload>.<HMAC-SHA256>`, actor taken only from the
+   verified token (guard-enforced), reads need a known identity with at least
+   one role (else 403), unknown query parameters are a 400 (Fastify's default
+   would silently strip them), reads logged with actor + resource. See
+   `packages/xhis-api/README.md`. Not done: real SSO, a need-to-know policy
+   (which role may read which encounter), a real access audit, the order
+   status after relay, and anything durable (in-memory shell).
+4. ~~**`POST …/orders`** end to end against Postgres (reuse the
    `postgresShellIntegration` test support), including the stale-commit
-   and unauthorized paths.
-5. **`xhis-client` skeleton + first screen:** pick a checked-in
+   and unauthorized paths.~~
+   **Done; the Postgres path is covered by `packages/xhis-api/tests/postgres.integration.test.ts`**
+   (run locally on PostgreSQL 16, and wherever `XHIS_POSTGRES_TEST_URL` is set,
+   as CI does). That test found a lost-update bug in the first version of this
+   wiring (one shell shared by overlapping requests); each request now opens
+   its own (`ApiServices.openShell`). `POST /encounters/:id/orders`
+   (lab / imaging / pharmacy detail): encounter id from the path only, actor
+   from the verified token only, `placedAt` stamped by the server clock; a body
+   that tries to set `actorId`, `placedAt`, `encounterId` or `kind` is a 400.
+   Runs `resolveActorForInstructions` then `actHuman`, so an unauthorized role
+   is a 403 with the attempt audited and nothing committed, and a domain
+   rejection is reported verbatim (404 `EncounterNotFound`, 409
+   `EncounterNotCheckedIn`). Retries are safe: same `orderId` + same content is
+   200 `already-placed` with no second commit; same `orderId` with different
+   content or encounter is 409 `order_id_reused`; a lost optimistic-concurrency
+   race is 409 `conflict`; any other storage failure is a bare 500. Setting
+   `XHIS_POSTGRES_URL` + `XHIS_API_TENANT_ID` selects `@xhis/postgres-shell`
+   (via the new `createPostgresShellHandle`); otherwise the in-memory shell is
+   used and the server warns on stderr. **Not verified: a hospital's own
+   database**, and a crash between the commit and its audit row (they are two
+   transactions). **The approval policy is the `EXAMPLE_` placeholder**
+   (it lets a charge nurse place orders), not a real one. Not done: order
+   status after relay, cancel/amend. (Identities from LDAP have since been
+   wired into `xhis-api`; see its README, *Identities from a directory*.)
+5. ~~**`xhis-client` skeleton + first screen:** pick a checked-in
    encounter → compose a lab order → submit → show committed/rejected
-   and, later, relayed status. Lab first (smallest payload: `testCode`).
+   and, later, relayed status. Lab first (smallest payload: `testCode`).~~
+   **Done:** `packages/xhis-client` (React 19 + Vite 8 + TypeScript).
+   Paste a dev token → the checked-in encounters → one encounter with its
+   orders → a lab-order form. The client calls `@xhis/api` only, through
+   one module (`src/api/client.ts`); the dev server proxies `/api` to the
+   API so the API has no CORS configuration. Behaviours that are tested,
+   not just intended: an order is never shown as placed before the server
+   said so (201, or a 200 `already-placed`); a rejection shows the server's
+   reason code verbatim; a timeout / 5xx / unreadable success is
+   "尚未確認" (not confirmed), and the retry reuses the same order id so it
+   cannot create a second order; one request in flight at a time; the
+   order list is re-read from the server after a confirmation rather than
+   appended locally, and that re-read does not tear the form down; a
+   failed re-read keeps the last list but flags it as possibly out of date.
+   CI-enforced boundary guard (no `@xhis/*` import or dependency, `fetch`
+   only in the API client, no browser storage, no raw HTML). Verified once
+   in a real Chromium against a real `@xhis/api` (seeded in-memory shell)
+   including a dropped response followed by a retry: the server held exactly
+   one order per code. **Not done:** styling / a design system, imaging and
+   pharmacy forms (step 6), the order's status after relay, real SSO (the
+   token is pasted), serving the built bundle in production (a reverse
+   proxy must serve `dist/` and forward `/api` same-origin), traditional-
+   Chinese strings only (`zh-TW`, an assumption; they are inline, not yet
+   behind an i18n layer), and React-specific lint rules (the root ESLint
+   config does not parse `.tsx`). If the user switches encounter while an
+   order is in flight, that order's confirmation is not shown (the order
+   still appears in the list once the encounter is re-read).
 6. Imaging + pharmacy orders, then SOAP note screen.
+   - **Imaging: done.** The lab form became `OrderForm`, one component
+     driven by the order kind, so lab and imaging share every behaviour that
+     matters (never shown as placed before the server says so; reason code
+     verbatim; "not confirmed" on timeout/5xx with a same-id retry; one
+     request in flight) instead of two copies that could drift. Both forms
+     sit on the encounter screen, each with its own order id and draft:
+     ordering imaging does not clear a half-typed lab order, and the
+     confirmation appears only in the form that placed it. `modality` is a
+     free-text field because that is what the server accepts (any non-empty
+     string, 1-128 characters); the client deliberately carries no list of
+     modalities, which is the radiology department's catalogue to define
+     (`GO_LIVE_GAP_ASSESSMENT.md` A7). Verified in a real Chromium against a
+     real `@xhis/api`, including a dropped response and a retry.
+   - **Pharmacy: not started, on purpose.** A prescription is only a
+     `medicationCode` today -- no dose, route, frequency or duration, no
+     allergy or interaction check (`GO_LIVE_GAP_ASSESSMENT.md`). A form now
+     would fix an incomplete order in place; the pharmacy department has to
+     define the prescription first.
+   - **SOAP note screen: not started.**
 7. AI-proposal approval screen using the existing `UiRenderOutcome`.
 
 ## Explicitly out of scope for now

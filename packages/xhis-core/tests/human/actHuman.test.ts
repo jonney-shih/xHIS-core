@@ -144,4 +144,52 @@ describe('actHuman', () => {
     expect(outcome).toBe('rejected');
     expect(shell.commits).toHaveLength(1);
   });
+  describe('policyVersion', () => {
+    it('is recorded in the audit record of a committed action, when the caller supplies it', async () => {
+      const shell = newShell();
+
+      await actHuman(shell, {
+        instructions: [admit],
+        baselineContext: emptyContext,
+        reexecute,
+        authorization: resolvedAsChargeNurse,
+        policyVersion: '2026-07 rev 3',
+        recordedAt: '2026-07-18T00:00:02.000Z',
+      });
+
+      expect(shell.auditLog).toHaveLength(1);
+      expect(shell.auditLog[0]?.outcome).toBe('committed');
+      expect(shell.auditLog[0]?.policyVersion).toBe('2026-07 rev 3');
+    });
+
+    it('is recorded for an unauthorized attempt too: a refusal also happened under some rules', async () => {
+      const shell = newShell();
+
+      await actHuman(shell, {
+        instructions: [admit],
+        baselineContext: emptyContext,
+        reexecute,
+        authorization: unresolved,
+        policyVersion: '2026-07 rev 3',
+        recordedAt: '2026-07-18T00:00:02.000Z',
+      });
+
+      expect(shell.auditLog[0]?.outcome).toBe('unauthorized');
+      expect(shell.auditLog[0]?.policyVersion).toBe('2026-07 rev 3');
+    });
+
+    it('is absent, not an empty string or undefined key, when the caller supplies none', async () => {
+      const shell = newShell();
+
+      await actHuman(shell, {
+        instructions: [admit],
+        baselineContext: emptyContext,
+        reexecute,
+        authorization: resolvedAsChargeNurse,
+        recordedAt: '2026-07-18T00:00:02.000Z',
+      });
+
+      expect(shell.auditLog[0]).not.toHaveProperty('policyVersion');
+    });
+  });
 });

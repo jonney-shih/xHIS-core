@@ -1,0 +1,243 @@
+import { randomUUID } from 'node:crypto';
+import { Pool, type PoolClient } from 'pg';
+import type { OutpatientContext } from '@xhis/core/clinical';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { LoadedApprovalPolicy } from '../src/approvalPolicy.js';
+import { buildApp } from '../src/app.js';
+import { createPostgresServices } from '../src/postgresServices.js';
+import { createDevIdentitySource, type ApiServices } from '../src/services.js';
+import { PHARMACIST, PHYSICIAN, SECRET, NOW, bearer } from './support.js';
+
+/**
+ * The write path of the API against a REAL Postgres, which nothing else
+ * covers: `postgres-shell`'s own integration suite proves the shell, and
+ * the rest of this package runs on the in-memory shell. What only this
+ * file can show is that `createPostgresServices` + the order route + the
+ * shell, wired together, keep the promises the API makes -- durable,
+ * audited under the policy version, tenant-isolated, idempotent on retry,
+ * and never losing an order another request placed at the same time.
+ *
+ * Gated on `XHIS_POSTGRES_TEST_URL`, the same variable and the same
+ * non-superuser role CI already provides for `postgres-shell`
+ * (a superuser would bypass row-level security and prove nothing about
+ * tenant isolation). Every test uses its own tenant id and removes what
+ * it wrote.
+ *
+ * `pg` is a devDependency of this package for this file alone: the audit
+ * table has no read API, so the assertions go to it directly. Production
+ * code under `src/` still may not import a database driver (the
+ * architecture guard says so, and checks `package.json` too).
+ */
+const connectionString = process.env['XHIS_POSTGRES_TEST_URL'];
+
+const POLICY: LoadedApprovalPolicy = {
+  policy: { auto: ['physician'], 'review-required': ['physician'], 'approval-required': ['physician'] },
+  version: 'it-policy-7',
+  approvedBy: 'integration test, not a clinical approval',
+  approvedAt: '2026-12-31T00:00:00.000Z',
+};
+
+const context = {
+  encounters: {
+    e1: { encounterId: 'e1', patientId: 'p1', status: 'checked-in', checkedInAt: '2026-07-20T08:00:00.000Z' },
+  },
+  soapNotes: {},
+  cpoeOrders: {},
+} as unknown as OutpatientContext;
+
+const lab = (orderId: string, testCode = 'CBC') => ({ orderId, detail: { orderType: 'lab', testCode } });
+
+describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
+  let pool: Pool;
+  const tenants: string[] = [];
+  const open: Array<() => Promise<void>> = [];
+
+  beforeAll(() => {
+    pool = new Pool({ connectionString });
+  });
+
+  afterEach(async () => {
+    for (const close of open.splice(0).reverse()) await close();
+  });
+
+  afterAll(async () => {
+    for (const tenantId of tenants) {
+      await inTenant(tenantId, async (client) => {
+        await client.query('DELETE FROM xhis_shell_commits WHERE tenant_id = $1', [tenantId]);
+        await client.query('DELETE FROM xhis_shell_audit WHERE tenant_id = $1', [tenantId]);
+      });
+    }
+    await pool.end();
+  });
+
+  /** Row-level security binds this role: every query must say whose rows it means. */
+  async function inTenant<T>(tenantId: string, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  const versionsOf = (tenantId: string) =>
+    inTenant(tenantId, async (c) =>
+      (await c.query<{ version: string }>('SELECT version FROM xhis_shell_commits ORDER BY version')).rows.map((r) => Number(r.version)),
+    );
+
+  const auditsOf = (tenantId: string) =>
+    inTenant(tenantId, async (c) =>
+      (await c.query<{ record: Record<string, unknown> }>('SELECT record FROM xhis_shell_audit ORDER BY seq')).rows.map((r) => r.record),
+    );
+
+  /** One API instance over the database: its own pool and shell, like one server process. */
+  async function boot(tenantId: string, seed = false) {
+    if (!tenants.includes(tenantId)) tenants.push(tenantId);
+    const services: ApiServices = await createPostgresServices({
+      connectionString: connectionString as string,
+      tenantId,
+      identity: createDevIdentitySource([PHYSICIAN, PHARMACIST]),
+      approvalPolicy: POLICY,
+    });
+    const app = buildApp({ services, auth: { secret: SECRET }, clock: () => new Date(NOW * 1000) });
+    // Idempotent: a test may close an instance itself (to simulate a restart)
+    // and afterEach closes whatever is left.
+    let closed = false;
+    const close = async (): Promise<void> => {
+      if (closed) return;
+      closed = true;
+      await app.close();
+      await services.close();
+    };
+    open.push(close);
+    if (seed) {
+      const shell = services.openShell();
+      await shell.readLatest();
+      await shell.commit(context, []);
+    }
+    return { app, services, close };
+  }
+
+  const newTenant = () => `api-it-${randomUUID()}`;
+  const post = (app: Awaited<ReturnType<typeof boot>>['app'], payload: unknown, actor = PHYSICIAN.id) =>
+    app.inject({ method: 'POST', url: '/encounters/e1/orders', headers: bearer(actor), payload: payload as object });
+
+  it('is ready against a real database', async () => {
+    const { app } = await boot(newTenant());
+    expect((await app.inject({ method: 'GET', url: '/readyz' })).statusCode).toBe(200);
+  });
+
+  it('an order survives a restart: a brand-new instance on the same tenant reads it back over HTTP', async () => {
+    const tenantId = newTenant();
+    const first = await boot(tenantId, true);
+    const placed = await post(first.app, lab('ord-1'));
+    expect(placed.statusCode).toBe(201);
+    await first.close();
+
+    const second = await boot(tenantId);
+    const detail = await second.app.inject({ method: 'GET', url: '/encounters/e1', headers: bearer(PHYSICIAN.id) });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().orders).toEqual([
+      expect.objectContaining({ orderId: 'ord-1', encounterId: 'e1', detail: { orderType: 'lab', testCode: 'CBC' } }),
+    ]);
+    expect(await versionsOf(tenantId)).toEqual([1, 2]);
+  });
+
+  it('audits every attempt under the policy version: who acted, as which role, and a refusal commits nothing', async () => {
+    const tenantId = newTenant();
+    const { app } = await boot(tenantId, true);
+
+    expect((await post(app, lab('ord-1'))).statusCode).toBe(201);
+    expect((await post(app, lab('ord-2'), PHARMACIST.id)).statusCode).toBe(403);
+
+    const audits = await auditsOf(tenantId);
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({
+      outcome: 'committed',
+      actor: { approverId: 'dr-lin', approverRole: 'physician' },
+      policyVersion: 'it-policy-7',
+    });
+    expect(audits[1]).toMatchObject({ outcome: 'unauthorized', policyVersion: 'it-policy-7' });
+    // Seed commit + the one order. The refused attempt wrote an audit row and no commit.
+    expect(await versionsOf(tenantId)).toEqual([1, 2]);
+  });
+
+  it('a retry with the same order id after a lost response places nothing twice', async () => {
+    const tenantId = newTenant();
+    const { app } = await boot(tenantId, true);
+
+    expect((await post(app, lab('ord-1'))).statusCode).toBe(201);
+    const retry = await post(app, lab('ord-1'));
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().outcome).toBe('already-placed');
+    expect(await versionsOf(tenantId)).toEqual([1, 2]);
+
+    // The same id with different content is a different request: refused, not merged.
+    const reused = await post(app, lab('ord-1', 'K'));
+    expect(reused.statusCode).toBe(409);
+    expect(reused.json()).toEqual({ error: { code: 'order_id_reused' } });
+    expect(await versionsOf(tenantId)).toEqual([1, 2]);
+  });
+
+  it('tenants are isolated end to end: one tenant\'s order and encounter are invisible to another', async () => {
+    const a = await boot(newTenant(), true);
+    const b = await boot(newTenant());
+    expect((await post(a.app, lab('ord-1'))).statusCode).toBe(201);
+
+    const list = await b.app.inject({ method: 'GET', url: '/encounters', headers: bearer(PHYSICIAN.id) });
+    expect(list.json()).toMatchObject({ total: 0, items: [] });
+    const detail = await b.app.inject({ method: 'GET', url: '/encounters/e1', headers: bearer(PHYSICIAN.id) });
+    expect(detail.statusCode).toBe(404);
+  });
+
+  /**
+   * The promise that matters most under load: a request that was told
+   * "placed" (201) is in the stored state, and a request that lost a race
+   * was told to retry (409) and left no trace -- no commit, no audit row.
+   * So, whatever the interleaving, commits == 1 seed + the 201s, versions
+   * are contiguous, audits == the 201s, and every 201 order is readable.
+   */
+  async function expectNothingLost(tenantId: string, app: Awaited<ReturnType<typeof boot>>['app'], results: { orderId: string; status: number }[]) {
+    const placed = results.filter((r) => r.status === 201).map((r) => r.orderId);
+    const refused = results.filter((r) => r.status !== 201);
+
+    // The only acceptable alternative to "placed" is "lost a race, retry".
+    expect(refused.filter((r) => r.status !== 409)).toEqual([]);
+
+    const versions = await versionsOf(tenantId);
+    expect(versions).toEqual(Array.from({ length: placed.length + 1 }, (_, i) => i + 1));
+    expect(await auditsOf(tenantId)).toHaveLength(placed.length);
+
+    const detail = await app.inject({ method: 'GET', url: '/encounters/e1', headers: bearer(PHYSICIAN.id) });
+    const stored = (detail.json().orders as { orderId: string }[]).map((o) => o.orderId).sort();
+    expect(stored).toEqual([...placed].sort());
+  }
+
+  it('concurrent orders against ONE instance: every order answered 201 is stored, none is silently lost', async () => {
+    const tenantId = newTenant();
+    const { app } = await boot(tenantId, true);
+    const ids = Array.from({ length: 16 }, (_, i) => `ord-${i}`);
+
+    const results = await Promise.all(ids.map(async (orderId) => ({ orderId, status: (await post(app, lab(orderId))).statusCode })));
+    await expectNothingLost(tenantId, app, results);
+  });
+
+  it('concurrent orders across TWO instances (two processes, one tenant): every 201 is stored, none is silently lost', async () => {
+    const tenantId = newTenant();
+    const a = await boot(tenantId, true);
+    const b = await boot(tenantId);
+    const ids = Array.from({ length: 16 }, (_, i) => `ord-${i}`);
+
+    const results = await Promise.all(
+      ids.map(async (orderId, i) => ({ orderId, status: (await post(i % 2 === 0 ? a.app : b.app, lab(orderId))).statusCode })),
+    );
+    await expectNothingLost(tenantId, a.app, results);
+  });
+});

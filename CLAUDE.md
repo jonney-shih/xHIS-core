@@ -20,7 +20,7 @@ This is an npm workspaces monorepo. `packages/xhis-core` (published
 internally as `@xhis/core`) is, in its entirety, **server-side** code:
 the deterministic execution core (`src/core`, `src/instructions`) and
 the agentic layer built on top of it (`src/agentic`, `src/integration`,
-`src/human`). There is no client-side code in this repository — no UI
+`src/human`). There is no client-side code in `@xhis/core` — no UI
 framework, no browser API usage, no hardware/peripheral integration —
 and `packages/xhis-core/package.json` has zero runtime dependencies
 (only `devDependencies`, hoisted to the workspace root). Confirm this
@@ -28,6 +28,21 @@ is still true before assuming otherwise; a runtime dependency or a
 `document`/`window`/hardware-SDK reference appearing under
 `packages/xhis-core/src` would itself be a boundary violation, not
 something this package has ever needed.
+
+`packages/xhis-api` (`@xhis/api`) is the server-side HTTP adapter over the
+clinical domains (Fastify). It holds no domain logic: it authenticates,
+translates requests into instructions, and hands them to
+`actHuman()`/`act()`. It is the only package allowed to import
+`@xhis/core/clinical`, and it must not import a database driver or a directory
+(LDAP) client library — persistence and roles come through
+`@xhis/postgres-shell` and `@xhis/ldap-identity`, composed only in
+`server.ts` — see [`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
+
+`packages/xhis-client` (`@xhis/client`) is the first **client-side**
+package: the physician's CPOE screens (React + Vite). It talks to
+`@xhis/api` over HTTP only and depends on no `@xhis/*` package, not even
+for types — see guardrail 2 below and
+[`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
 
 `packages/xguard` (`@xhis/xguard`) is a sibling package: the
 operational/production agentic domain (K8s sandbox lifecycle
@@ -62,9 +77,11 @@ client belongs here:
 
 ### 2. Client-Side (Desktop/Laptop Edge)
 
-Nothing on this list exists in this repository yet. When it's built —
-here in a new top-level area, or in a companion repo — it must stay
-confined to:
+The first client package now exists: `packages/xhis-client`
+(`@xhis/client`). It covers the first two items below (UI components and
+local pre-validation) for one screen, lab and imaging ordering. Hardware bridges and
+offline caching do not exist yet. Client code — in that package or any
+later one — must stay confined to:
 
 - **UI/view components** — rendering whatever `packages/xhis-core/src/agentic/ui/`'s
   `UiRenderOutcome` resolves to. The client renders; it never re-derives
@@ -76,6 +93,19 @@ confined to:
   printers.
 - **Local offline caching** — active-ward MAR/patient lists, a
   read-through cache of server state, never the system of record.
+
+`@xhis/client` holds these lines in CI, not by convention
+([`packages/xhis-client/tests/architecture/boundary.guard.test.ts`](packages/xhis-client/tests/architecture/boundary.guard.test.ts)):
+no `@xhis/*` dependency or import (the wire contract is written out by
+hand in `src/api/types.ts`); no relative import out of the package;
+`fetch` and every other network primitive only in `src/api/client.ts`,
+which never mentions an actor (who is acting is the server's decision
+from the token, never something a request states); no browser storage
+(a session token must not outlive the shift it was issued for); no raw
+HTML injection or `eval`. A screen never shows an order as placed before
+the server said so, shows the server's rejection reason verbatim, and
+treats a timeout or 5xx as "not confirmed" (retrying with the same order
+id is safe), never as "failed" or "placed".
 
 ### 3. Agentic Layer Split
 
@@ -125,6 +155,20 @@ The dependency direction is one-way and enforced in both directions:
   `../xhis-core/src/...` reach-around, etc.). `@xhis/core`'s internal
   module layout is free to change behind that seam precisely because
   nothing outside it is allowed to depend on the shape directly.
+- **One sanctioned second entry point: `@xhis/core/clinical`**
+  (`packages/xhis-core/src/clinical.ts`). The root export stays
+  domain-agnostic; the 11 example clinical domains (engine, validators,
+  verifier, risk tiers, approval policy, types) and
+  `actHuman`/`resolveActorForInstructions` are reachable only through
+  this file, which is re-exports only. It exports no ID constructors and
+  no outbox relays yet: add one when a real caller needs it. A
+  *clinical* consumer (today: only `xhis-api`) imports it;
+  non-clinical siblings (`@xhis/xguard`, `@xhis/postgres-shell`,
+  `@xhis/ldap-identity`) must not. `src/index.ts` must never re-export
+  from it. CI-checked by
+  [`packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts`](packages/xhis-core/tests/architecture/clinicalEntryPoint.guard.test.ts);
+  any other `@xhis/core/<path>` import is still banned. See
+  [`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md) Decision 1b.
 
 Both directions are CI-enforced by
 [`packages/xguard/tests/architecture/coreBoundary.guard.test.ts`](packages/xguard/tests/architecture/coreBoundary.guard.test.ts) —

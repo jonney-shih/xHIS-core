@@ -25,6 +25,12 @@ export interface ActHumanInput<TCtx, TInstruction extends Kinded, TEffect, TErro
    * the resolution, it doesn't perform it.
    */
   readonly authorization: ApprovalResolution;
+  /**
+   * The version of the approval policy `authorization` was resolved
+   * against, recorded verbatim in the audit record (see
+   * `HumanActionAuditRecord.policyVersion`). Never interpreted here.
+   */
+  readonly policyVersion?: string;
   readonly recordedAt: string;
 }
 
@@ -61,7 +67,7 @@ export async function actHuman<TCtx, TInstruction extends Kinded, TEffect, TErro
   shell: ImperativeShell<TCtx, TInstruction, TEffect, HumanActionAuditRecord<TInstruction, TEffect>>,
   input: ActHumanInput<TCtx, TInstruction, TEffect, TError>,
 ): Promise<HumanActionOutcome> {
-  const { instructions, baselineContext, reexecute, authorization, recordedAt } = input;
+  const { instructions, baselineContext, reexecute, authorization, policyVersion, recordedAt } = input;
 
   const finalize = async (
     outcome: HumanActionOutcome,
@@ -77,6 +83,7 @@ export async function actHuman<TCtx, TInstruction extends Kinded, TEffect, TErro
       reasons,
       effects: committed ? committed.effects : [],
       actor: authorization.kind === 'resolved' ? authorization.approval : undefined,
+      ...(policyVersion !== undefined && { policyVersion }),
       recordedAt,
     });
     return outcome;

@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
  * `actHuman` write path. `process.cwd()` is `packages/xhis-core` when
  * this runs (npm sets it per workspace); the repo root is two levels up.
  *
- * Four independent things are checked:
+ * Five independent things are checked:
  *
  * 1. `package.json`'s `exports` map names exactly `.` and `./clinical` --
  *    a third subpath would be a new, unreviewed public surface.
@@ -20,7 +20,14 @@ import { describe, expect, it } from 'vitest';
  *    `scripts/`) deep-imports `xhis-core/dist` or `xhis-core/src`, or an
  *    `@xhis/core/<anything but clinical>` subpath. (`xguard`'s own guard
  *    additionally bans `@xhis/core/clinical` for the ops domain.)
+ * 5. Only an allow-listed sibling package may import `@xhis/core/clinical`
+ *    at all. Check 4 stops a deep path; this stops the sanctioned one
+ *    being taken up by a package with no clinical business. Today the
+ *    only clinical consumer is the HTTP adapter (`xhis-api`); add a
+ *    package here deliberately, in the same change that gives it a reason.
  */
+const CLINICAL_CONSUMERS: readonly string[] = ['xhis-api'];
+
 const packageRoot = process.cwd();
 const repoRoot = join(packageRoot, '..', '..');
 
@@ -90,5 +97,22 @@ describe('@xhis/core/clinical entry point guard', () => {
     // The xguard boundary guard itself legitimately names the banned
     // patterns as test data; every other file must be clean.
     expect(offenders.filter((offender) => !offender.includes('coreBoundary.guard.test.ts'))).toEqual([]);
+  });
+  it("only allow-listed sibling packages import '@xhis/core/clinical'", () => {
+    const offenders: string[] = [];
+    for (const name of readdirSync(join(repoRoot, 'packages'))) {
+      if (name === 'xhis-core' || CLINICAL_CONSUMERS.includes(name)) continue;
+      for (const file of collectFiles(join(repoRoot, 'packages', name), ['.ts', '.tsx', '.mjs', '.js'])) {
+        // The packages' own boundary guards name the specifier as test data.
+        if (file.endsWith('.guard.test.ts')) continue;
+        if (/['"]@xhis\/core\/clinical['"]/.test(readFileSync(file, 'utf8'))) offenders.push(file);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('the allow-list names only packages that exist (a rename must not silently leave a stale entry)', () => {
+    const packages = readdirSync(join(repoRoot, 'packages'));
+    expect(CLINICAL_CONSUMERS.filter((name) => !packages.includes(name))).toEqual([]);
   });
 });

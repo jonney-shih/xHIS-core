@@ -12,3 +12,4 @@
 export { createPostgresShell } from './postgresShell.js';
 export { ensureSchema, POSTGRES_SHELL_SCHEMA_SQL } from './schema.js';
 export { PostgresShellConflictError } from './conflictError.js';
+export { createPostgresShellHandle, isPostgresShellConflict, type PostgresShellHandle } from './connection.js';
