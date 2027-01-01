@@ -18,6 +18,16 @@ export interface ExternalLabResultMessage {
   readonly orderId: LabOrderId;
   readonly result: string;
   readonly resultedAt: IsoTimestamp;
+  /**
+   * Present only when the sender is correcting a result it already
+   * issued (FHIR `amended`/`corrected`, HL7 result status `C`). Absent
+   * means an original result. Such a message is applied as
+   * `AmendLabResult`, never `ReportLabResult`: the first is the only
+   * instruction that can touch an order that already has a result, and
+   * the only one that keeps the replaced text. `resultedAt` still means
+   * when the observation was made; `amendedAt` is when it was corrected.
+   */
+  readonly amendment?: { readonly amendedAt: IsoTimestamp };
 }
 
 export type ExternalIngestOutcome =
@@ -44,12 +54,19 @@ export function reactToExternalLabResultMessage(
   labContext: LabContext,
   message: ExternalLabResultMessage,
 ): ReactToExternalLabResultMessageResult {
-  const instruction: LabInstruction = {
-    kind: 'ReportLabResult',
-    orderId: message.orderId,
-    result: message.result,
-    resultedAt: message.resultedAt,
-  };
+  const instruction: LabInstruction = message.amendment
+    ? {
+        kind: 'AmendLabResult',
+        orderId: message.orderId,
+        result: message.result,
+        amendedAt: message.amendment.amendedAt,
+      }
+    : {
+        kind: 'ReportLabResult',
+        orderId: message.orderId,
+        result: message.result,
+        resultedAt: message.resultedAt,
+      };
 
   const result = labEngine.execute(labContext, instruction);
 
@@ -85,9 +102,11 @@ export interface IngestExternalLabResultResult {
  * the message still looks unprocessed on redelivery and gets retried,
  * never silently skipped.
  *
- * That retry then runs straight into `reportLabResultHandler`'s own
- * `LabOrderNotPending` rejection (the order is already `resulted` from
- * the first, successful attempt) — a second, independent safety net,
+ * That retry then runs straight into the domain's own state-based
+ * rejection — `reportLabResultHandler`'s `LabOrderNotPending` for an
+ * original result, `amendLabResultHandler`'s `LabResultUnchanged` for an
+ * amendment (the order already carries exactly that text from the
+ * first, successful attempt) — a second, independent safety net,
  * not the only line of defense. `store`/`labCommitter` staying in sync
  * is the common case this function optimizes for; the domain's own
  * state-based check is what catches it if they're ever not — see

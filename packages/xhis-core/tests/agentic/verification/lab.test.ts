@@ -27,6 +27,13 @@ const reportResult: LabInstruction = {
   resultedAt: isoTimestamp('2026-07-22T01:00:00.000Z'),
 };
 
+const amendResult: LabInstruction = {
+  kind: 'AmendLabResult',
+  orderId: labOrderId('order-1'),
+  result: 'K 4.1',
+  amendedAt: isoTimestamp('2026-07-22T06:00:00.000Z'),
+};
+
 function proposal(overrides: Partial<PlanProposal<LabInstruction>> = {}): PlanProposal<LabInstruction> {
   return {
     instructions: [orderTest],
@@ -48,6 +55,13 @@ describe('labVerifier', () => {
 
   it('needs human approval for ReportLabResult too, at its own (higher) tier', () => {
     expect(labVerifier.verify(proposal({ instructions: [reportResult] }))).toEqual({
+      kind: 'needs-human-approval',
+      reasons: ["sequence contains an instruction at risk tier 'approval-required'"],
+    });
+  });
+
+  it('needs human approval for AmendLabResult at the same top tier as ReportLabResult', () => {
+    expect(labVerifier.verify(proposal({ instructions: [amendResult] }))).toEqual({
       kind: 'needs-human-approval',
       reasons: ["sequence contains an instruction at risk tier 'approval-required'"],
     });

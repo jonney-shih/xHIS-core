@@ -123,6 +123,36 @@ describe('parseFhirDiagnosticReportAsLabResultMessage', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('a final report carries no amendment', () => {
+    const result = parseFhirDiagnosticReportAsLabResultMessage(validDiagnosticReport({ status: 'final' }));
+    expect(result.ok && result.value.amendment).toBeUndefined();
+  });
+
+  it.each(['amended', 'corrected'])(
+    'a %j report is marked as an amendment, with issued (not effectiveDateTime) as amendedAt',
+    (status) => {
+      const result = parseFhirDiagnosticReportAsLabResultMessage(validDiagnosticReport({ status }));
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error('expected ok');
+      expect(result.value.resultedAt).toBe('2026-07-20T01:00:00.000Z');
+      expect(result.value.amendment).toEqual({ amendedAt: '2026-07-20T01:05:00.000Z' });
+    },
+  );
+
+  it('an amended report with no issued falls back to effectiveDateTime for amendedAt', () => {
+    const result = parseFhirDiagnosticReportAsLabResultMessage(
+      validDiagnosticReport({ status: 'amended', issued: undefined }),
+    );
+    expect(result.ok && result.value.amendment).toEqual({ amendedAt: '2026-07-20T01:00:00.000Z' });
+  });
+
+  it('an amended report with a malformed issued is refused rather than guessed at', () => {
+    const result = parseFhirDiagnosticReportAsLabResultMessage(
+      validDiagnosticReport({ status: 'amended', issued: 'not-a-date' }),
+    );
+    expect(result).toEqual({ ok: false, error: { kind: 'MalformedResultTimestamp', value: 'not-a-date' } });
+  });
+
   it('rejects a report with no identifier at all', () => {
     const result = parseFhirDiagnosticReportAsLabResultMessage(validDiagnosticReport({ identifier: [] }));
     expect(result).toEqual({ ok: false, error: { kind: 'MissingIdentifier' } });
@@ -187,6 +217,38 @@ describe('ingestFhirDiagnosticReport', () => {
     expect(result.context.orders['order-1']!.status).toBe('resulted');
     expect(commits).toHaveLength(1);
     expect(store.hasProcessed('fhir-msg-1')).toBe(true);
+  });
+
+  it('an original final report followed by an amended one ends with the corrected result and the original preserved', async () => {
+    const store = createFileMessageIdempotencyStore(storeFile);
+    const { committer } = recordingCommitter();
+
+    const first = await ingestFhirDiagnosticReport(
+      store,
+      committer,
+      labEngine,
+      contextWithPendingOrder,
+      validDiagnosticReport({ conclusion: 'K 6.1' }),
+    );
+    expect(first.outcome).toEqual({ kind: 'ingested', orderId: 'order-1' });
+
+    const second = await ingestFhirDiagnosticReport(
+      store,
+      committer,
+      labEngine,
+      first.context,
+      validDiagnosticReport({
+        status: 'corrected',
+        identifier: [{ system: 'urn:hospital:lis', value: 'fhir-msg-2' }],
+        conclusion: 'K 4.1',
+        issued: '2026-07-20T05:00:00.000Z',
+      }),
+    );
+
+    expect(second.outcome).toEqual({ kind: 'ingested', orderId: 'order-1' });
+    const order = second.context.orders['order-1']!;
+    expect(order.result).toBe('K 4.1');
+    expect(order.amendments).toEqual([{ previousResult: 'K 6.1', amendedAt: '2026-07-20T05:00:00.000Z' }]);
   });
 
   it('a parse failure never touches the idempotency store or lab state at all', async () => {

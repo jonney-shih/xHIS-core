@@ -79,8 +79,36 @@ describe('labInstructionValidators', () => {
   });
 
   it('rejects an unknown instruction kind', () => {
-    const result = validateInstruction(labInstructionValidators, { kind: 'AmendLabResult', orderId: 'order-1' });
+    const result = validateInstruction(labInstructionValidators, { kind: 'DeleteLabResult', orderId: 'order-1' });
 
-    expect(result).toEqual({ ok: false, error: ["unknown instruction kind 'AmendLabResult'"] });
+    expect(result).toEqual({ ok: false, error: ["unknown instruction kind 'DeleteLabResult'"] });
+  });
+
+  it('accepts a well-formed AmendLabResult candidate', () => {
+    const result = validateInstruction(labInstructionValidators, {
+      kind: 'AmendLabResult',
+      orderId: 'order-1',
+      result: 'K 4.1',
+      amendedAt: '2026-07-22T06:00:00.000Z',
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      value: { kind: 'AmendLabResult', orderId: 'order-1', result: 'K 4.1', amendedAt: '2026-07-22T06:00:00.000Z' },
+    });
+  });
+
+  it('rejects an AmendLabResult candidate with an empty result and a bad timestamp, reporting both', () => {
+    const result = validateInstruction(labInstructionValidators, {
+      kind: 'AmendLabResult',
+      orderId: 'order-1',
+      result: '',
+      amendedAt: 'yesterday',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected failure');
+    expect(JSON.stringify(result.error)).toContain("'result' must be a non-empty string");
+    expect(JSON.stringify(result.error)).toContain("'amendedAt' must be an ISO-8601 timestamp string");
   });
 });

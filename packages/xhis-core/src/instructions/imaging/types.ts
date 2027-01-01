@@ -23,9 +23,23 @@ export interface StudyRecord {
   readonly orderedAt: IsoTimestamp;
   readonly performedAt?: IsoTimestamp;
   readonly storageRef?: string;
+  /** The *current* report text — after an amendment, the amended text. */
   readonly reportText?: string;
+  /** When the report was originally signed; an amendment never changes it. */
   readonly reportedAt?: IsoTimestamp;
+  /**
+   * One entry per `AmendStudyReport`, oldest first, each preserving the
+   * report text it replaced. Absent until the first amendment. A signed
+   * report a clinician may have acted on is never silently overwritten.
+   */
+  readonly reportAmendments?: readonly StudyReportAmendmentRecord[];
   readonly cancelledAt?: IsoTimestamp;
+}
+
+export interface StudyReportAmendmentRecord {
+  /** The report text this amendment replaced. */
+  readonly previousReportText: string;
+  readonly amendedAt: IsoTimestamp;
 }
 
 /** Plain, JSON-serializable state — see `PatientContext`'s doc comment
@@ -36,11 +50,13 @@ export interface ImagingContext {
 }
 
 /**
- * Four instructions, same restraint as `lab` — specimen-equivalent
- * concepts (multi-series studies, addenda to a signed report, priors
- * comparison) are real parts of a PACS/RIS lifecycle and deliberately
- * out of scope here, same reasoning `lab/types.ts` already applies to
- * its own domain. `CancelStudy` exists for the same reason `lab`'s
+ * Five instructions. Multi-series studies and priors comparison are
+ * real parts of a PACS/RIS lifecycle and deliberately out of scope here,
+ * same reasoning `lab/types.ts` applies to its own domain. Correcting a
+ * signed report is not: `AmendStudyReport` exists for the same reason
+ * `lab`'s `AmendLabResult` does — without it a `reported` study could
+ * never take a corrected report. It replaces the whole report text and
+ * keeps the old one; it does not model a separate, appended addendum. `CancelStudy` exists for the same reason `lab`'s
  * `CancelLabOrder` does — closing the asymmetry docs/DETERMINISTIC_CORE_PATTERN.md
  * flagged: a still-pending, un-performed study had no way to be
  * resolved when its encounter is discharged, unlike lab's pending
@@ -65,6 +81,13 @@ export type ImagingInstruction =
       readonly studyId: StudyId;
       readonly reportText: string;
       readonly reportedAt: IsoTimestamp;
+    }
+  | {
+      /** Only valid on a `reported` study. */
+      readonly kind: 'AmendStudyReport';
+      readonly studyId: StudyId;
+      readonly reportText: string;
+      readonly amendedAt: IsoTimestamp;
     }
   | {
       readonly kind: 'CancelStudy';
@@ -95,6 +118,14 @@ export type ImagingEffect =
       readonly reportedAt: IsoTimestamp;
     }
   | {
+      readonly kind: 'StudyReportAmended';
+      readonly studyId: StudyId;
+      readonly encounterId: EncounterId;
+      readonly reportText: string;
+      readonly previousReportText: string;
+      readonly amendedAt: IsoTimestamp;
+    }
+  | {
       readonly kind: 'StudyCancelled';
       readonly studyId: StudyId;
       readonly encounterId: EncounterId;
@@ -106,6 +137,10 @@ export type ImagingError =
   | { readonly kind: 'StudyNotFound'; readonly studyId: StudyId }
   | { readonly kind: 'StudyNotOrdered'; readonly studyId: StudyId }
   | { readonly kind: 'StudyNotPerformed'; readonly studyId: StudyId }
+  /** `AmendStudyReport` on a study with no report to amend. */
+  | { readonly kind: 'StudyNotReported'; readonly studyId: StudyId }
+  /** `AmendStudyReport` whose text equals the current report. */
+  | { readonly kind: 'StudyReportUnchanged'; readonly studyId: StudyId }
   | {
       readonly kind: 'StorageRefTooLarge';
       readonly studyId: StudyId;
