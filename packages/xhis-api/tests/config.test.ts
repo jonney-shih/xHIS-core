@@ -54,6 +54,13 @@ describe('loadConfig', () => {
 
   describe('postgres persistence', () => {
     const base = { XHIS_API_AUTH_SECRET: SECRET };
+    const directory = {
+      XHIS_LDAP_URL: 'ldaps://dc.hospital.local:636',
+      XHIS_LDAP_BIND_DN: 'cn=svc-xhis,ou=service,dc=hospital,dc=local',
+      XHIS_LDAP_BIND_PASSWORD: 'bind-pw-Zq81',
+      XHIS_LDAP_BASE_DN: 'ou=staff,dc=hospital,dc=local',
+      XHIS_LDAP_GROUP_ROLE_MAP_FILE: 'groups.json',
+    };
 
     it('is off unless XHIS_POSTGRES_URL is set', () => {
       expect(loadConfig(base)).toMatchObject({ ok: true });
@@ -61,7 +68,7 @@ describe('loadConfig', () => {
     });
 
     it('requires a tenant id when a URL is given', () => {
-      const result = loadConfig({ ...base, XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis' });
+      const result = loadConfig({ ...base, ...directory, XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis' });
       expect(result.ok).toBe(false);
     });
 
@@ -69,6 +76,7 @@ describe('loadConfig', () => {
       expect(
         loadConfig({
           ...base,
+          ...directory,
           XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis',
           XHIS_API_TENANT_ID: 'hospital-a',
           XHIS_API_APPROVAL_POLICY_FILE: '/etc/xhis/policy.json',
@@ -86,6 +94,7 @@ describe('loadConfig', () => {
       for (const file of [undefined, '']) {
         const result = loadConfig({
           ...base,
+          ...directory,
           XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis',
           XHIS_API_TENANT_ID: 'hospital-a',
           ...(file !== undefined && { XHIS_API_APPROVAL_POLICY_FILE: file }),
@@ -93,6 +102,44 @@ describe('loadConfig', () => {
         expect(result.ok, String(file)).toBe(false);
         expect(JSON.stringify(result)).toContain('XHIS_API_APPROVAL_POLICY_FILE');
       }
+    });
+
+    describe('durable data and development identities', () => {
+      const durable = {
+        ...base,
+        XHIS_POSTGRES_URL: 'postgres://u:pw@db/xhis',
+        XHIS_API_TENANT_ID: 'hospital-a',
+        XHIS_API_APPROVAL_POLICY_FILE: '/etc/xhis/policy.json',
+      };
+      const devIdentities = '[{"id":"dr-lin","displayName":"Dr. Lin","roles":["physician"]}]';
+
+      it('refuses Postgres with development identities, and says which variable to drop', () => {
+        const result = loadConfig({ ...durable, XHIS_API_DEV_IDENTITIES: devIdentities });
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error.some((issue) => issue.includes('XHIS_API_DEV_IDENTITIES') && issue.includes('XHIS_POSTGRES_URL'))).toBe(true);
+        }
+      });
+
+      it('refuses Postgres with no directory at all, rather than starting with nobody able to act', () => {
+        const result = loadConfig(durable);
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.some((issue) => issue.includes('XHIS_LDAP_URL'))).toBe(true);
+      });
+
+      it('has no switch that lets it through: no variable value makes Postgres accept development identities', () => {
+        for (const extra of [{ XHIS_LDAP_ALLOW_INSECURE: 'true' }, { XHIS_API_ALLOW_DEV_IDENTITIES: 'true' }, { NODE_ENV: 'development' }]) {
+          expect(loadConfig({ ...durable, XHIS_API_DEV_IDENTITIES: devIdentities, ...extra }).ok, JSON.stringify(extra)).toBe(false);
+        }
+      });
+
+      it('still lets an in-memory dev run use development identities', () => {
+        expect(loadConfig({ ...base, XHIS_API_DEV_IDENTITIES: devIdentities }).ok).toBe(true);
+      });
+
+      it('accepts Postgres with a directory', () => {
+        expect(loadConfig({ ...durable, ...directory }).ok).toBe(true);
+      });
     });
 
     it('lets an in-memory dev run supply a policy file too, and omits the key when none is given', () => {
@@ -106,6 +153,7 @@ describe('loadConfig', () => {
     it('rejects an over-long tenant id, and never echoes the connection string in an error', () => {
       const result = loadConfig({
         ...base,
+        ...directory,
         XHIS_POSTGRES_URL: 'postgres://u:topsecret@db/xhis',
         XHIS_API_TENANT_ID: 'x'.repeat(129),
         XHIS_API_APPROVAL_POLICY_FILE: 'p.json',

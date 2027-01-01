@@ -103,11 +103,8 @@ async function main(): Promise<void> {
     }
   } else {
     identity = createDevIdentitySource(devIdentities);
-    process.stderr.write(
-      postgres
-        ? 'warning: XHIS_LDAP_URL is not set, so roles come from XHIS_API_DEV_IDENTITIES; do not run real patient data this way\n'
-        : 'warning: XHIS_LDAP_URL is not set; roles come from XHIS_API_DEV_IDENTITIES (dev only)\n',
-    );
+    // loadConfig refuses this together with Postgres, so it is in-memory only.
+    process.stderr.write('warning: XHIS_LDAP_URL is not set; roles come from XHIS_API_DEV_IDENTITIES (dev only)\n');
   }
 
   let services;

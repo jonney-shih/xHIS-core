@@ -13,7 +13,8 @@ export interface ApiConfig {
    * deployments resolve roles through `@xhis/ldap-identity` instead.
    * Mutually exclusive with `ldap`. */
   readonly devIdentities: readonly Identity[];
-  /** Present: roles come from the directory. Absent: `devIdentities`. */
+  /** Present: roles come from the directory. Absent: `devIdentities`
+   * (never with `postgres`: `loadConfig` refuses that combination). */
   readonly ldap?: LdapConfig;
   /** Absent: an in-memory shell (nothing survives a restart). Present: a
    * real Postgres shell. Never logged -- it may carry a password. */
@@ -88,6 +89,16 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
   }
 
   const postgresUrl = env['XHIS_POSTGRES_URL'];
+  // Durable data is never governed by development identities: they are
+  // names and roles typed into an environment variable, with nothing
+  // behind them. There is deliberately no switch to allow it.
+  if (postgresUrl !== undefined && postgresUrl !== '' && ldap === undefined) {
+    issues.push(
+      devIdentities.length > 0
+        ? "'XHIS_API_DEV_IDENTITIES' cannot be used with 'XHIS_POSTGRES_URL': durable data needs roles from the directory ('XHIS_LDAP_URL' and the rest of the LDAP block)"
+        : "'XHIS_POSTGRES_URL' requires roles from the directory ('XHIS_LDAP_URL' and the rest of the LDAP block): durable data must not run on development identities",
+    );
+  }
   const tenantId = env['XHIS_API_TENANT_ID'];
   let postgres: ApiConfig['postgres'];
   if (postgresUrl !== undefined && postgresUrl !== '') {

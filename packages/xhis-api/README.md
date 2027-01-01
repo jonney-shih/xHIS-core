@@ -14,7 +14,7 @@ this to a network or put real patient data behind it.**
 | `XHIS_API_HOST` | `127.0.0.1` | Loopback unless you say otherwise. |
 | `XHIS_API_PORT` | `3000` | |
 | `XHIS_API_LOG_LEVEL` | `info` | `fatal` ... `trace`, `silent` |
-| `XHIS_API_DEV_IDENTITIES` | none | DEV ONLY. JSON `[{ "id", "displayName", "roles": [] }]` for the in-memory identity provider. |
+| `XHIS_API_DEV_IDENTITIES` | none | DEV ONLY. JSON `[{ "id", "displayName", "roles": [] }]` for the in-memory identity provider. **Refused together with `XHIS_POSTGRES_URL`** (and with LDAP). |
 | `XHIS_LDAP_URL` | none (roles come from `XHIS_API_DEV_IDENTITIES`) | `ldaps://host:636`. Setting this, or **any** `XHIS_LDAP_*` variable, makes the whole LDAP block below required and excludes `XHIS_API_DEV_IDENTITIES`. Plain `ldap://` is refused unless `XHIS_LDAP_ALLOW_INSECURE=true`. See *Identities from a directory* below. |
 | `XHIS_LDAP_BIND_DN`, `XHIS_LDAP_BIND_PASSWORD` | required with the URL | A read-only service account. The password is never logged or echoed. |
 | `XHIS_LDAP_BASE_DN` | required with the URL | Search base, e.g. `ou=staff,dc=hospital,dc=local`. |
@@ -23,7 +23,7 @@ this to a network or put real patient data behind it.**
 | `XHIS_LDAP_REFRESH_SECONDS` | `300` | 10-3600. How often the directory is re-read; also the worst-case delay before a revoked role stops working. |
 | `XHIS_LDAP_MAX_CACHE_AGE_SECONDS` | `900` | At least twice the refresh interval, at most 86400. A snapshot older than this is no longer served. |
 | `XHIS_LDAP_ALLOW_INSECURE` | unset | `true` only for a local test directory: allows `ldap://`, whose bind password crosses the network unencrypted. |
-| `XHIS_POSTGRES_URL` | none (in-memory shell) | Connection string for `@xhis/postgres-shell`. Setting it requires `XHIS_API_TENANT_ID`. Never logged or echoed in errors. |
+| `XHIS_POSTGRES_URL` | none (in-memory shell) | Connection string for `@xhis/postgres-shell`. Setting it requires `XHIS_API_TENANT_ID` **and the LDAP block** (roles from the directory); development identities are refused with it, and there is no switch to allow them. Never logged or echoed in errors. |
 | `XHIS_API_TENANT_ID` | none | 1-128 chars; the tenant every row is scoped to. Required with `XHIS_POSTGRES_URL`. |
 | `XHIS_API_APPROVAL_POLICY_FILE` | none (built-in `EXAMPLE` policy, with a warning) | Path of the institution-approved approval policy (JSON). **Required with `XHIS_POSTGRES_URL`.** A malformed or unreadable file stops startup. See [`docs/APPROVAL_POLICY.md`](../../docs/APPROVAL_POLICY.md). |
 
