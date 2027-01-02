@@ -22,6 +22,9 @@ export interface ApiConfig {
   /** Path of the institution-approved approval policy (JSON,
    * `docs/APPROVAL_POLICY.md`). Required whenever `postgres` is set. */
   readonly approvalPolicyFile?: string;
+  /** Seconds between passes that deliver committed lab orders to the lab.
+   * 0 turns the delivery off (an order then stays "awaiting the lab"). */
+  readonly relayIntervalSeconds: number;
 }
 
 /** Where roles come from in a real deployment (`docs/APPROVAL_POLICY.md`,
@@ -51,6 +54,7 @@ export interface LdapConfig {
 const MIN_SECRET_LENGTH = 32;
 const DEFAULT_LDAP_REFRESH_SECONDS = 300;
 const DEFAULT_LDAP_MAX_CACHE_AGE_SECONDS = 900;
+const DEFAULT_RELAY_INTERVAL_SECONDS = 5;
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
@@ -117,6 +121,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     );
   }
 
+  const relayIntervalSeconds = boundedInteger(env, 'XHIS_API_RELAY_INTERVAL_SECONDS', DEFAULT_RELAY_INTERVAL_SECONDS, 0, 3600, issues);
+
   if (issues.length > 0 || logLevel === undefined) {
     return err(issues);
   }
@@ -126,6 +132,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     logLevel,
     authSecret,
     devIdentities,
+    relayIntervalSeconds,
     ...(ldap && { ldap }),
     ...(postgres && { postgres }),
     ...(approvalPolicyFile !== undefined && { approvalPolicyFile }),

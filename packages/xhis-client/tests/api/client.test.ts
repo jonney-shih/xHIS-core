@@ -65,10 +65,16 @@ describe('createApiClient responses', () => {
   it('reads an encounter list and an encounter with its orders', async () => {
     const { api } = clientFor({
       'GET /api/encounters': () => ({ status: 200, body: { total: 1, limit: 50, offset: 0, items: [ENC] } }),
-      'GET /api/encounters/e1': () => ({ status: 200, body: { encounter: ENC, soapNotes: [], orders: [ORDER] } }),
+      'GET /api/encounters/e1': () => ({
+        status: 200,
+        body: { encounter: ENC, soapNotes: [], orders: [{ ...ORDER, fulfilment: { tracked: true, stage: 'received' } }] },
+      }),
     });
     expect(await api.listEncounters()).toMatchObject({ ok: true, value: { total: 1, items: [ENC] } });
-    expect(await api.getEncounter('e1')).toEqual({ ok: true, value: { encounter: ENC, orders: [ORDER] } });
+    expect(await api.getEncounter('e1')).toEqual({
+      ok: true,
+      value: { encounter: ENC, orders: [{ ...ORDER, fulfilment: { tracked: true, stage: 'received' } }] },
+    });
   });
 
   it('a 200 already-placed is a success the caller can tell apart from placed', async () => {

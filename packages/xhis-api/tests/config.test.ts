@@ -7,7 +7,7 @@ describe('loadConfig', () => {
   it('defaults to loopback, port 3000, info logging', () => {
     expect(loadConfig({ XHIS_API_AUTH_SECRET: SECRET })).toEqual({
       ok: true,
-      value: { host: '127.0.0.1', port: 3000, logLevel: 'info', authSecret: SECRET, devIdentities: [] },
+      value: { host: '127.0.0.1', port: 3000, logLevel: 'info', authSecret: SECRET, devIdentities: [], relayIntervalSeconds: 5 },
     });
   });
 
@@ -283,5 +283,29 @@ describe('loadConfig', () => {
       expect(result.ok).toBe(false);
       expect(JSON.stringify(result)).not.toContain('bind-pw-Zq81');
     });
+  });
+});
+
+describe('XHIS_API_RELAY_INTERVAL_SECONDS', () => {
+  const base = { XHIS_API_AUTH_SECRET: 'x'.repeat(32) };
+
+  it('defaults to 5 seconds', () => {
+    expect(loadConfig(base)).toMatchObject({ ok: true, value: { relayIntervalSeconds: 5 } });
+  });
+
+  it('takes a value, and 0 turns the delivery off', () => {
+    expect(loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: '30' })).toMatchObject({ ok: true, value: { relayIntervalSeconds: 30 } });
+    expect(loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: '0' })).toMatchObject({ ok: true, value: { relayIntervalSeconds: 0 } });
+  });
+
+  it.each(['-1', '3601', '1.5', 'soon', ''])('refuses %j', (value) => {
+    const result = loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: value });
+    // An empty value is treated as unset; everything else is a reported error.
+    if (value === '') {
+      expect(result).toMatchObject({ ok: true, value: { relayIntervalSeconds: 5 } });
+    } else {
+      expect(result).toMatchObject({ ok: false });
+      expect(JSON.stringify(result)).toContain('XHIS_API_RELAY_INTERVAL_SECONDS');
+    }
   });
 });

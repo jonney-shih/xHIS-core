@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { OutpatientContext } from '@xhis/core/clinical';
 import { getEncounterDetail, listEncounters } from '../src/readModel/encounters.js';
+import type { LabView } from '../src/readModel/fulfilment.js';
+
+const LAB_UNREAD: LabView = { ok: false };
 
 // Branded id types have no runtime effect, so plain strings are cast in the fixture.
 const ctx = {
@@ -47,13 +50,13 @@ describe('listEncounters', () => {
 
 describe('getEncounterDetail', () => {
   it('returns only that encounter\'s notes and orders, oldest first', () => {
-    const detail = getEncounterDetail(ctx, 'e1')!;
+    const detail = getEncounterDetail(ctx, 'e1', LAB_UNREAD)!;
     expect(detail.encounter.encounterId).toBe('e1');
     expect(detail.soapNotes.map((n) => n.noteId)).toEqual(['n1', 'n2']);
     expect(detail.orders.map((o) => o.orderId)).toEqual(['o1']);
   });
 
   it('is undefined for an unknown encounter', () => {
-    expect(getEncounterDetail(ctx, 'nope')).toBeUndefined();
+    expect(getEncounterDetail(ctx, 'nope', LAB_UNREAD)).toBeUndefined();
   });
 });

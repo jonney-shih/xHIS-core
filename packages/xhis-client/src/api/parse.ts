@@ -1,4 +1,4 @@
-import type { Encounter, EncounterDetail, EncounterPage, Order, OrderDetail, PlaceOrderSuccess, Whoami } from './types.js';
+import type { Encounter, EncounterDetail, EncounterPage, Fulfilment, LabStage, Order, OrderDetail, OrderView, PlaceOrderSuccess, Whoami } from './types.js';
 
 /**
  * Response validation. A JSON body is `unknown` until one of these says
@@ -75,6 +75,37 @@ export function parseOrder(value: unknown): Order | undefined {
   return { orderId, encounterId, detail, placedAt };
 }
 
+const LAB_STAGES: readonly LabStage[] = ['awaiting-lab', 'received', 'resulted', 'cancelled', 'unknown'];
+
+/**
+ * Never fails and never guesses upward. A missing, malformed or unfamiliar
+ * status (an older server, a newer stage this client does not know) becomes
+ * "unknown", the one answer that cannot send a physician the wrong way:
+ * not "awaiting" (which invites reordering a test that was delivered) and
+ * not "received" (which invites waiting for one that was not).
+ */
+export function parseFulfilment(value: unknown): Fulfilment {
+  const unknown: Fulfilment = { tracked: true, stage: 'unknown' };
+  if (!isRecord(value)) return unknown;
+  if (value['tracked'] === false) return { tracked: false };
+  if (value['tracked'] !== true) return unknown;
+  const stage = LAB_STAGES.find((candidate) => candidate === value['stage']);
+  if (stage === undefined) return unknown;
+  const resultedAt = nonEmptyStr(value['resultedAt']);
+  return {
+    tracked: true,
+    stage,
+    ...(resultedAt !== undefined && { resultedAt }),
+    ...(value['amended'] === true && { amended: true }),
+  };
+}
+
+export function parseOrderView(value: unknown): OrderView | undefined {
+  const order = parseOrder(value);
+  if (order === undefined || !isRecord(value)) return undefined;
+  return { ...order, fulfilment: parseFulfilment(value['fulfilment']) };
+}
+
 function parseAll<T>(values: unknown, parseOne: (v: unknown) => T | undefined): T[] | undefined {
   if (!Array.isArray(values)) return undefined;
   const out: T[] = [];
@@ -99,7 +130,7 @@ export function parseEncounterPage(value: unknown): EncounterPage | undefined {
 export function parseEncounterDetail(value: unknown): EncounterDetail | undefined {
   if (!isRecord(value)) return undefined;
   const encounter = parseEncounter(value['encounter']);
-  const orders = parseAll(value['orders'], parseOrder);
+  const orders = parseAll(value['orders'], parseOrderView);
   if (encounter === undefined || orders === undefined) return undefined;
   return { encounter, orders };
 }

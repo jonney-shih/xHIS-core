@@ -6,6 +6,7 @@ import { buildApp } from './app.js';
 import { findRoleMismatches, readGroupRoleMapFile } from './groupRoleMap.js';
 import { createManagedLdapIdentity, describeDirectoryError, type ManagedLdapIdentity } from './ldapIdentity.js';
 import { createPostgresServices } from './postgresServices.js';
+import { startRelayLoop, type RelayLoop } from './relayLoop.js';
 import { createDevIdentitySource, createInMemoryServices, type IdentitySource } from './services.js';
 
 /**
@@ -125,7 +126,30 @@ async function main(): Promise<void> {
     logger: { level: config.value.logLevel },
   });
 
+  let relayLoop: RelayLoop | undefined;
+  if (config.value.relayIntervalSeconds > 0) {
+    relayLoop = startRelayLoop({
+      run: services.relayToLab,
+      intervalMs: config.value.relayIntervalSeconds * 1000,
+      isConflict: services.isCommitConflict,
+      onPass: (pass) => {
+        app.log.info({ event: 'lab-relay', entries: pass.entries, ordered: pass.ordered, failed: pass.failures.length }, 'lab relay pass');
+        // Each refused order is skipped, never retried, and shows as "awaiting the lab" forever: say which.
+        for (const failure of pass.failures) {
+          app.log.error({ event: 'lab-relay-refused', orderId: failure.orderId, reason: failure.reason }, 'the lab refused an order');
+        }
+      },
+      onError: (error) => {
+        app.log.error({ event: 'lab-relay-error', error: error instanceof Error ? error.message : 'unknown' }, 'lab relay pass failed');
+      },
+    });
+    process.stderr.write(`lab relay: every ${config.value.relayIntervalSeconds}s\n`);
+  } else {
+    process.stderr.write('warning: XHIS_API_RELAY_INTERVAL_SECONDS=0; lab orders will not be delivered to the lab\n');
+  }
+
   const shutdown = (): void => {
+    relayLoop?.stop();
     managedLdap?.stop();
     void app
       .close()

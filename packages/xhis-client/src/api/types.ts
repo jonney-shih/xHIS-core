@@ -47,9 +47,32 @@ export interface Order {
   readonly placedAt: string;
 }
 
+/** Where a lab order stands in the lab. Mirrors `@xhis/api`'s `readModel/fulfilment.ts`. */
+export type LabStage = 'awaiting-lab' | 'received' | 'resulted' | 'cancelled' | 'unknown';
+
+/**
+ * Where an order stands after it was placed, as the server reports it.
+ * Only lab orders are followed; `tracked: false` means "not followed",
+ * which is not the same as "nothing happened".
+ */
+export type Fulfilment =
+  | { readonly tracked: false }
+  | {
+      readonly tracked: true;
+      readonly stage: LabStage;
+      readonly resultedAt?: string;
+      /** True when the result was corrected after it was first reported. */
+      readonly amended?: boolean;
+    };
+
+/** An order as the encounter read returns it: the order and where it stands. */
+export interface OrderView extends Order {
+  readonly fulfilment: Fulfilment;
+}
+
 export interface EncounterDetail {
   readonly encounter: Encounter;
-  readonly orders: readonly Order[];
+  readonly orders: readonly OrderView[];
 }
 
 /**

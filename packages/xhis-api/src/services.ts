@@ -7,9 +7,13 @@ import {
   type ImperativeShell,
 } from '@xhis/core';
 import { EXAMPLE_POLICY_VERSION, type LoadedApprovalPolicy } from './approvalPolicy.js';
+import { EMPTY_LAB_CONTEXT, runLabRelayPass, type LabRelayPass } from './labRelay.js';
 import {
   EXAMPLE_outpatientApprovalPolicy,
   type HumanActionAuditRecord,
+  type LabContext,
+  type LabEffect,
+  type LabInstruction,
   type OutpatientContext,
   type OutpatientEffect,
   type OutpatientInstruction,
@@ -79,11 +83,42 @@ export interface ApiServices {
   /** Which version of that policy this is; written to every audit record
    * it decides, so a past decision can be read against the rules then. */
   readonly outpatientApprovalPolicyVersion: string;
+  /**
+   * One idempotent pass delivering committed CPOE lab orders to the lab.
+   * The server runs it on a timer (`relayLoop.ts`); it may also be called
+   * directly. Throws when the lab's own version was lost to another
+   * instance or the store is unreachable; the next pass retries.
+   */
+  readonly relayToLab: () => Promise<LabRelayPass>;
+  /** What the lab currently holds. Throws when it cannot be read: a caller
+   * must then say the status is unknown, never that it is "awaiting". */
+  readonly readLab: () => Promise<LabContext>;
   /** True when a failed commit lost an optimistic-concurrency race (so the
    * caller should re-read and retry) rather than failing outright. */
   readonly isCommitConflict: (error: unknown) => boolean;
   /** Releases resources (a connection pool). Called once at shutdown. */
   readonly close: () => Promise<void>;
+}
+
+/** The in-memory outpatient shell, which also exposes what it committed. */
+export type InMemoryOutpatientShell = OutpatientShell & {
+  readonly commits: readonly { readonly effects: readonly OutpatientEffect[] }[];
+};
+
+export function createInMemoryOutpatientShell(): ReturnType<
+  typeof createInMemoryShell<
+    OutpatientContext,
+    OutpatientInstruction,
+    OutpatientEffect,
+    HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
+  >
+> {
+  return createInMemoryShell<
+    OutpatientContext,
+    OutpatientInstruction,
+    OutpatientEffect,
+    HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
+  >();
 }
 
 /** Non-durable: state vanishes with the process. For tests and local runs
@@ -93,18 +128,31 @@ export function createInMemoryServices(
   approvalPolicy?: LoadedApprovalPolicy,
   /** Overrides `identities` when given (e.g. a real directory). */
   identity?: IdentitySource,
+  /** The outpatient shell to serve and relay from; a tests' own, when it
+   * needs to seed or inspect it. Defaults to a fresh one. */
+  outpatientShell: InMemoryOutpatientShell = createInMemoryOutpatientShell(),
 ): ApiServices {
   const source = identity ?? createDevIdentitySource(identities);
-  const shell = createInMemoryShell<
-    OutpatientContext,
-    OutpatientInstruction,
-    OutpatientEffect,
-    HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
-  >();
+  const shell = outpatientShell;
+  const labShell = createInMemoryShell<LabContext, LabInstruction, LabEffect>();
+  let relayedThrough = 0;
   return {
     identityProvider: source.provider,
     identityReady: source.ready,
     openShell: () => shell,
+    relayToLab: () =>
+      runLabRelayPass({
+        readEffectsAfter: (fromIndex) => shell.commits.slice(fromIndex),
+        batchSize: Number.POSITIVE_INFINITY,
+        cursor: {
+          read: () => relayedThrough,
+          advance: (processedThroughIndex) => {
+            relayedThrough = Math.max(relayedThrough, processedThroughIndex);
+          },
+        },
+        labShell,
+      }),
+    readLab: async () => (await labShell.readLatest()) ?? EMPTY_LAB_CONTEXT,
     outpatientApprovalPolicy: approvalPolicy?.policy ?? EXAMPLE_outpatientApprovalPolicy,
     outpatientApprovalPolicyVersion: approvalPolicy?.version ?? EXAMPLE_POLICY_VERSION,
     isCommitConflict: () => false,

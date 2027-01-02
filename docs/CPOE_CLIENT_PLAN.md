@@ -103,8 +103,10 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    `xhis-api`) of the packages that may import the entry point at all, and
    `xhis-api` has its own `coreBoundary.guard.test.ts` that allows exactly
    `@xhis/core` and `@xhis/core/clinical`. The entry point deliberately
-   exports no ID constructors and no outbox relays: nothing outside
-   `xhis-core` has needed either yet; add them when a real caller does.
+   exports no ID constructors and exactly one outbox relay
+   (`relayOutpatientEffectsToLabFrom`, added for the order-status work in
+   step 7): nothing else outside `xhis-core` has needed one yet; add them
+   when a real caller does.
 2. ~~**`xhis-api` skeleton**: server, config, health check, in-memory
    shell wiring; extend the boundary guard so HTTP frameworks are
    allowed in this package but still banned in `xhis-core`.~~
@@ -127,7 +129,8 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    would silently strip them), reads logged with actor + resource. See
    `packages/xhis-api/README.md`. Not done: real SSO, a need-to-know policy
    (which role may read which encounter), a real access audit, the order
-   status after relay, and anything durable (in-memory shell).
+   status after relay (since done: step 7), and anything durable (in-memory
+   shell; since done: step 4).
 4. ~~**`POST …/orders`** end to end against Postgres (reuse the
    `postgresShellIntegration` test support), including the stale-commit
    and unauthorized paths.~~
@@ -153,7 +156,7 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    are now one transaction on Postgres (`commitAndAudit`); an unstorable audit
    record rolls the order back, checked against a real Postgres. **The approval policy is the `EXAMPLE_` placeholder**
    (it lets a charge nurse place orders), not a real one. Not done: order
-   status after relay, cancel/amend. (Identities from LDAP have since been
+   status after relay (since done for lab: step 7), cancel/amend. (Identities from LDAP have since been
    wired into `xhis-api`; see its README, *Identities from a directory*.)
 5. ~~**`xhis-client` skeleton + first screen:** pick a checked-in
    encounter → compose a lab order → submit → show committed/rejected
@@ -176,7 +179,7 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    in a real Chromium against a real `@xhis/api` (seeded in-memory shell)
    including a dropped response followed by a retry: the server held exactly
    one order per code. **Not done:** styling / a design system, imaging and
-   pharmacy forms (step 6), the order's status after relay, real SSO (the
+   pharmacy forms (step 6), the order's status after relay (since done for lab: step 7), real SSO (the
    token is pasted), serving the built bundle in production (a reverse
    proxy must serve `dist/` and forward `/api` same-origin), traditional-
    Chinese strings only (`zh-TW`, an assumption; they are inline, not yet
@@ -215,6 +218,25 @@ domain itself doesn't model them yet), and any visual design system.
 ## Risks
 
 - Order-status feedback to the physician depends on the outbox relay
-  running; the API needs a way to show "placed, not yet received by lab".
+  running. **Done for lab orders** (step 7): `xhis-api` runs the relay on a
+  timer and reports "awaiting the lab" / received / resulted / cancelled /
+  unknown per order. Still open: a relay that is failing is indistinguishable
+  from one that is merely slow (no lag metric or `/readyz` signal), a refused
+  order is skipped rather than retried or dead-lettered, and imaging and
+  pharmacy orders are not delivered or followed at all.
 - CPOE is high-stakes: the UI must show the server's rejection reasons
   verbatim and never optimistically display an order as placed.
+7. ~~**Order status after placing (lab first).**~~ **Done for lab orders:**
+   `xhis-api` delivers committed CPOE lab orders to the lab on a timer
+   (`XHIS_API_RELAY_INTERVAL_SECONDS`, default 5s, 0 = off) and
+   `GET /encounters/:id` carries a `fulfilment` per order; the client shows it
+   with a refresh button. On Postgres the lab's state is a second stream of the
+   tenant (`<tenant>#lab`) and the relay position is a row in
+   `xhis_relay_cursors`, so both survive a restart; two instances relaying at
+   once deliver each order once, checked against a real Postgres. To make that
+   possible `@xhis/core`'s relay and cursor accept asynchronous readers, the
+   clinical entry point exports `relayOutpatientEffectsToLabFrom`, and
+   `ensureSchema` now runs behind an advisory lock (two instances starting
+   together used to deadlock on the DDL; found by these tests). **Not done:**
+   imaging and pharmacy delivery and status, result text, a lag metric or
+   readiness signal for a stuck relay, dead-lettering of a refused order.

@@ -4,6 +4,7 @@ import type {
   OutpatientEncounterRecord,
   SoapNoteRecord,
 } from '@xhis/core/clinical';
+import { fulfilmentOf, type Fulfilment, type LabView } from './fulfilment.js';
 
 /**
  * Pure projections of `OutpatientContext` for the HTTP layer. No I/O, no
@@ -28,10 +29,13 @@ export interface EncounterPage {
   readonly items: readonly OutpatientEncounterRecord[];
 }
 
+/** An order as placed, with where it stands now. */
+export type OrderView = CpoeOrderRecord & { readonly fulfilment: Fulfilment };
+
 export interface EncounterDetail {
   readonly encounter: OutpatientEncounterRecord;
   readonly soapNotes: readonly SoapNoteRecord[];
-  readonly orders: readonly CpoeOrderRecord[];
+  readonly orders: readonly OrderView[];
 }
 
 /** Newest check-in first; the encounter id breaks ties so paging is stable. */
@@ -53,7 +57,7 @@ export function listEncounters(context: OutpatientContext, query: EncounterQuery
   };
 }
 
-export function getEncounterDetail(context: OutpatientContext, id: string): EncounterDetail | undefined {
+export function getEncounterDetail(context: OutpatientContext, id: string, lab: LabView): EncounterDetail | undefined {
   const encounter = context.encounters[id];
   if (!encounter) return undefined;
 
@@ -64,6 +68,7 @@ export function getEncounterDetail(context: OutpatientContext, id: string): Enco
       .sort((a, b) => (a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : 0)),
     orders: Object.values(context.cpoeOrders)
       .filter((order) => order.encounterId === id)
-      .sort((a, b) => (a.placedAt < b.placedAt ? -1 : a.placedAt > b.placedAt ? 1 : 0)),
+      .sort((a, b) => (a.placedAt < b.placedAt ? -1 : a.placedAt > b.placedAt ? 1 : 0))
+      .map((order) => ({ ...order, fulfilment: fulfilmentOf(order, lab) })),
   };
 }

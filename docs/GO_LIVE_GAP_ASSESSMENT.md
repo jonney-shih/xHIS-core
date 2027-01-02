@@ -26,7 +26,7 @@
 | A3 | **没有真实认证/会话** | `IdentityProvider` 只能把"已声明的 actorId"解析成角色。LDAP 实现已有（#61），`xhis-api` 现在也能从目录取角色（`XHIS_LDAP_*`，见其 README；只对本地 OpenLDAP 验证过，**没有对 Active Directory 验证**；接 Postgres 时现在必须用目录取角色，`XHIS_API_DEV_IDENTITIES` 会被启动时拒绝、且没有开关可绕过；搜索已分页，在本地 OpenLDAP 把单次上限压到 10 条、放 40 人验证过读得全，但没在真实的 1000 人以上目录上跑过；嵌套群组不展开），但没有任何东西确认调用者是谁（token/session/SSO，目前仍是 stub）。 | P0 |
 | A4 | **所有 `ApprovalPolicy` 都是 `EXAMPLE_` 占位** | `AGENTIC_LAYER.md` 明说"ships no production-ready ApprovalPolicy for any domain"。谁起草、谁签核、如何留档，都未设计。**机制已补一部分**：`xhis-api` 可从部署提供的文件载入政策、启动时严格校验、持久化部署必须提供，并把政策版本写进每笔审计（见 `APPROVAL_POLICY.md`）。**政策内容本身仍是院方的决定，尚未提供**，所以这一项仍是 P0。 | P0 |
 | A5 | **审计的完整性与存放未定** | 人工路径与 agentic 路径的审计是否合并同一个 store，文档标注 Still open。法规对病历修改痕迹、保存年限的要求**待确认**。另：`actHuman` 原本先提交、后写审计（两个独立事务，中间失败会留下**有医令、无审计**）；现在在 Postgres 上是**同一个事务**（`commitAndAudit`），审计写不进去时医令一并回滚，已在真实 Postgres 上验证。**没测**进程被强制终止在事务中途（依赖 Postgres 自身的原子性）；内存、文件、SQLite 三种 shell 仍是两步写。 | P0 |
-| A6 | **没有运行层** | outbox relay 只是函数，没有 scheduler/服务去定期调用，没有重试、死信、监控。CPOE 订单"已下但检验科/药局还没收到"的状态无法呈现。 | P0 |
+| A6 | **运行层只做了一半** | `xhis-api` 现在按定时器运行 outpatient→lab 这一条 relay（可多实例同时跑、崩溃后重放无害，已对真实 Postgres 验证），并在 `GET /encounters/:id` 报告每张检验单的状态。**仍缺**：imaging、pharmacy 的 relay 没人跑；被拒绝的订单会被跳过（不重试、无死信、无告警），之后永远显示"检验科尚未收到"；relay 卡住和"只是慢"在画面上无法区分（没有延迟指标，`/readyz` 也不反映）。 | P0 |
 | A7 | **术语与编码缺失** | `testCode`、`medicationCode`、`modality` 都是自由字符串，没有对应 LOINC、药品代码（健保/ATC）、检查码、ICD。**待确认**：本院采用哪套。 | P1 |
 | A8 | **PII 保护很窄** | 现有 PDPA 规则（`createRationalePiiScanVerifier`）只扫 agent 提案的 rationale 文字，不是数据层面的个资保护、存取记录或脱敏。个资法/医疗法合规**待确认**。 | P1 |
 | A9 | **没有健保申报** | `ledger` 只是借贷平衡的分录，没有费用项目、批价、健保申报格式。**待确认**院内需求范围。 | P1 |

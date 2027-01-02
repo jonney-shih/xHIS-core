@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ApiServices } from '../services.js';
 import { EMPTY_OUTPATIENT_CONTEXT, getEncounterDetail, listEncounters } from '../readModel/encounters.js';
+import type { LabView } from '../readModel/fulfilment.js';
 
 const MAX_PAGE_SIZE = 200;
 const DEFAULT_PAGE_SIZE = 50;
@@ -51,7 +52,19 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
     },
     async (request, reply) => {
       const context = (await services.openShell().readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
-      const detail = getEncounterDetail(context, request.params.id);
+      // The lab's state is read separately from the encounter's. If it cannot
+      // be read the encounter is still served, with each lab order "unknown".
+      let lab: LabView;
+      try {
+        lab = { ok: true, orders: (await services.readLab()).orders };
+      } catch (error) {
+        lab = { ok: false };
+        request.log.warn(
+          { event: 'lab-read-failed', error: error instanceof Error ? error.message : 'unknown' },
+          'lab state unavailable; order status reported as unknown',
+        );
+      }
+      const detail = getEncounterDetail(context, request.params.id, lab);
       if (!detail) {
         return reply.status(404).send({ error: { code: 'not_found' } });
       }
