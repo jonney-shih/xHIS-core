@@ -97,6 +97,11 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
       (await c.query<{ record: Record<string, unknown> }>('SELECT record FROM xhis_shell_audit ORDER BY seq')).rows.map((r) => r.record),
     );
 
+  const readAuditsOf = (tenantId: string) =>
+    inTenant(tenantId, async (c) =>
+      (await c.query('SELECT actor_id, outcome, resource, encounter_id, patient_ids FROM xhis_read_audit ORDER BY seq')).rows,
+    );
+
   /** One API instance over the database: its own pool and shell, like one server process. */
   async function boot(tenantId: string, seed = false, policy: LoadedApprovalPolicy = POLICY) {
     if (!tenants.includes(tenantId)) tenants.push(tenantId);
@@ -263,5 +268,21 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
       ids.map(async (orderId, i) => ({ orderId, status: (await post(i % 2 === 0 ? a.app : b.app, lab(orderId))).statusCode })),
     );
     await expectNothingLost(tenantId, a.app, results);
+  });
+
+  it('a read is recorded durably, before the data is returned: who, which resource, which patients', async () => {
+    const tenantId = `api-test-${randomUUID()}`;
+    const { app } = await boot(tenantId, true);
+
+    const list = await app.inject({ url: '/encounters', headers: bearer(PHYSICIAN.id) });
+    expect(list.statusCode).toBe(200);
+    const denied = await app.inject({ url: '/encounters/e1', headers: bearer(PHARMACIST.id) });
+    expect(denied.statusCode).toBe(403);
+
+    const rows = await readAuditsOf(tenantId);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ actor_id: PHYSICIAN.id, outcome: 'allowed', resource: 'encounters' });
+    expect((rows[0]!['patient_ids'] as string[]).length).toBeGreaterThan(0);
+    expect(rows[1]).toEqual({ actor_id: PHARMACIST.id, outcome: 'denied', resource: 'encounter', encounter_id: 'e1', patient_ids: [] });
   });
 });

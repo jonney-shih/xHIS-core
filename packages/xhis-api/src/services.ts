@@ -1,3 +1,4 @@
+import { createInMemoryReadAudit, type ReadAuditSink } from './readAudit.js';
 import {
   createInMemoryIdentityProvider,
   createInMemoryShell,
@@ -79,6 +80,8 @@ export interface ApiServices {
   /** Which version of that policy this is; written to every audit record
    * it decides, so a past decision can be read against the rules then. */
   readonly outpatientApprovalPolicyVersion: string;
+  /** Where reads of patient data are recorded; see `readAudit.ts`. */
+  readonly readAudit: ReadAuditSink;
   /** True when a failed commit lost an optimistic-concurrency race (so the
    * caller should re-read and retry) rather than failing outright. */
   readonly isCommitConflict: (error: unknown) => boolean;
@@ -107,6 +110,7 @@ export function createInMemoryServices(
     openShell: () => shell,
     outpatientApprovalPolicy: approvalPolicy?.policy ?? EXAMPLE_outpatientApprovalPolicy,
     outpatientApprovalPolicyVersion: approvalPolicy?.version ?? EXAMPLE_POLICY_VERSION,
+    readAudit: createInMemoryReadAudit(),
     isCommitConflict: () => false,
     close: () => Promise.resolve(),
   };

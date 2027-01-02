@@ -63,10 +63,45 @@ CREATE TABLE IF NOT EXISTS xhis_shell_audit (
 
 CREATE INDEX IF NOT EXISTS xhis_shell_audit_tenant_seq_idx ON xhis_shell_audit (tenant_id, seq);
 
+-- Who READ which patient's record. Separate from xhis_shell_audit (which
+-- records writes/decisions, shaped by instructions): a read has no
+-- instruction, and whether the two streams are ever merged is an open
+-- decision (docs/GO_LIVE_GAP_ASSESSMENT.md A5). Append-only: the trigger
+-- below refuses UPDATE and DELETE, so an application bug cannot rewrite
+-- history. It does NOT stop a database owner from dropping the trigger --
+-- that needs separate database privileges and retention controls.
+CREATE TABLE IF NOT EXISTS xhis_read_audit (
+  tenant_id TEXT NOT NULL,
+  seq BIGSERIAL PRIMARY KEY,
+  occurred_at TIMESTAMPTZ NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actor_id TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  encounter_id TEXT,
+  patient_ids TEXT[] NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS xhis_read_audit_tenant_seq_idx ON xhis_read_audit (tenant_id, seq);
+CREATE INDEX IF NOT EXISTS xhis_read_audit_tenant_actor_idx ON xhis_read_audit (tenant_id, actor_id, seq);
+
+CREATE OR REPLACE FUNCTION xhis_read_audit_append_only() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'xhis_read_audit is append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS xhis_read_audit_no_rewrite ON xhis_read_audit;
+CREATE TRIGGER xhis_read_audit_no_rewrite
+  BEFORE UPDATE OR DELETE ON xhis_read_audit
+  FOR EACH ROW EXECUTE FUNCTION xhis_read_audit_append_only();
+
 ALTER TABLE xhis_shell_commits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_commits FORCE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_audit ENABLE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_audit FORCE ROW LEVEL SECURITY;
+ALTER TABLE xhis_read_audit ENABLE ROW LEVEL SECURITY;
+ALTER TABLE xhis_read_audit FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS xhis_shell_commits_tenant_isolation ON xhis_shell_commits;
 CREATE POLICY xhis_shell_commits_tenant_isolation ON xhis_shell_commits
@@ -74,6 +109,10 @@ CREATE POLICY xhis_shell_commits_tenant_isolation ON xhis_shell_commits
 
 DROP POLICY IF EXISTS xhis_shell_audit_tenant_isolation ON xhis_shell_audit;
 CREATE POLICY xhis_shell_audit_tenant_isolation ON xhis_shell_audit
+  USING (tenant_id = current_setting('app.tenant_id', true));
+
+DROP POLICY IF EXISTS xhis_read_audit_tenant_isolation ON xhis_read_audit;
+CREATE POLICY xhis_read_audit_tenant_isolation ON xhis_read_audit
   USING (tenant_id = current_setting('app.tenant_id', true));
 `;
 

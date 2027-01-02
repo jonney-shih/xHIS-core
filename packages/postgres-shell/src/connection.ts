@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import type { AuditRecord, ImperativeShell, Kinded } from '@xhis/core';
 import { PostgresShellConflictError } from './conflictError.js';
 import { createPostgresShell } from './postgresShell.js';
+import { appendReadAudit, type ReadAuditEntry } from './readAudit.js';
 import { ensureSchema } from './schema.js';
 
 /**
@@ -21,6 +22,9 @@ export interface PostgresShellHandle {
     TEffect,
     TAuditRecord
   >;
+  /** Durably records one read of patient data for this handle's tenant.
+   * Rejects if it cannot be written. */
+  appendReadAudit(entry: ReadAuditEntry): Promise<void>;
   /** Creates the tables and row-level-security policies if missing. */
   ensureSchema(): Promise<void>;
   /** Drains the pool. Call once, at shutdown. */
@@ -34,6 +38,7 @@ export function createPostgresShellHandle(options: {
   const pool = new Pool({ connectionString: options.connectionString });
   return {
     createShell: () => createPostgresShell(pool, options.tenantId),
+    appendReadAudit: (entry) => appendReadAudit(pool, options.tenantId, entry),
     ensureSchema: () => ensureSchema(pool),
     close: () => pool.end(),
   };

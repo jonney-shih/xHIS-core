@@ -24,17 +24,23 @@ describe('POSTGRES_SHELL_SCHEMA_SQL', () => {
   });
 
   it('enables and forces row-level security on both tables, not just one of the two', () => {
-    for (const table of ['xhis_shell_commits', 'xhis_shell_audit']) {
+    for (const table of ['xhis_shell_commits', 'xhis_shell_audit', 'xhis_read_audit']) {
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
     }
   });
 
   it('defines a tenant-isolation policy on both tables, drop-first for idempotency', () => {
-    for (const table of ['xhis_shell_commits', 'xhis_shell_audit']) {
+    for (const table of ['xhis_shell_commits', 'xhis_shell_audit', 'xhis_read_audit']) {
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`DROP POLICY IF EXISTS ${table}_tenant_isolation ON ${table}`);
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`CREATE POLICY ${table}_tenant_isolation ON ${table}`);
     }
     expect(POSTGRES_SHELL_SCHEMA_SQL).toContain("current_setting('app.tenant_id', true)");
+  });
+
+  it('keeps the read audit append-only: a trigger refuses UPDATE and DELETE', () => {
+    expect(POSTGRES_SHELL_SCHEMA_SQL).toContain('CREATE TABLE IF NOT EXISTS xhis_read_audit');
+    expect(POSTGRES_SHELL_SCHEMA_SQL).toContain('DROP TRIGGER IF EXISTS xhis_read_audit_no_rewrite ON xhis_read_audit');
+    expect(POSTGRES_SHELL_SCHEMA_SQL).toMatch(/BEFORE UPDATE OR DELETE ON xhis_read_audit/);
   });
 });

@@ -1,4 +1,5 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { ReadAuditEntry } from '../readAudit.js';
 import type { ApiServices } from '../services.js';
 import { EMPTY_OUTPATIENT_CONTEXT, getEncounterDetail, listEncounters } from '../readModel/encounters.js';
 
@@ -10,11 +11,11 @@ const DEFAULT_PAGE_SIZE = 50;
  * registered inside the authenticated scope with the caller gate already
  * applied; these handlers neither authenticate nor choose an actor.
  *
- * Each read is logged with the actor and the resource -- a stand-in for a
- * real access audit, which patient-data reads will need (undecided: see
- * `docs/GO_LIVE_GAP_ASSESSMENT.md` A5).
+ * Each read is recorded in the read audit (`readAudit.ts`) BEFORE the
+ * response is sent; if that write fails the read is refused with 503
+ * rather than returning patient data with no trace.
  */
-export function registerEncounterRoutes(scope: FastifyInstance, services: ApiServices): void {
+export function registerEncounterRoutes(scope: FastifyInstance, services: ApiServices, clock: () => Date): void {
   scope.get<{ Querystring: { status?: 'checked-in' | 'completed'; limit: number; offset: number } }>(
     '/encounters',
     {
@@ -30,11 +31,16 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
         },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const context = (await services.openShell().readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
       const { status, limit, offset } = request.query;
-      request.log.info({ event: 'read', actorId: request.actorId, resource: 'encounters' }, 'encounter list read');
-      return listEncounters(context, { ...(status !== undefined && { status }), limit, offset });
+      const page = listEncounters(context, { ...(status !== undefined && { status }), limit, offset });
+      const recorded = await recordRead(request, services, clock, {
+        resource: 'encounters',
+        patientIds: [...new Set(page.items.map((item) => item.patientId as string))],
+      });
+      if (!recorded) return reply.status(503).send({ error: { code: 'audit_unavailable' } });
+      return page;
     },
   );
 
@@ -56,11 +62,35 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
       if (!detail) {
         return reply.status(404).send({ error: { code: 'not_found' } });
       }
-      request.log.info(
-        { event: 'read', actorId: request.actorId, resource: 'encounter', encounterId: request.params.id },
-        'encounter read',
-      );
+      const recorded = await recordRead(request, services, clock, {
+        resource: 'encounter',
+        encounterId: request.params.id,
+        patientIds: [detail.encounter.patientId as string],
+      });
+      if (!recorded) return reply.status(503).send({ error: { code: 'audit_unavailable' } });
       return detail;
     },
   );
+}
+
+/** Records an allowed read. False when it could not be recorded -- the
+ * caller must then refuse to return the data. */
+async function recordRead(
+  request: FastifyRequest,
+  services: ApiServices,
+  clock: () => Date,
+  read: Pick<ReadAuditEntry, 'resource' | 'encounterId' | 'patientIds'>,
+): Promise<boolean> {
+  try {
+    await services.readAudit.record({
+      occurredAt: clock().toISOString(),
+      actorId: request.actorId as string,
+      outcome: 'allowed',
+      ...read,
+    });
+    return true;
+  } catch (error) {
+    request.log.error({ err: error, resource: read.resource }, 'read audit write failed; refusing to return the data');
+    return false;
+  }
 }
