@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import type { AuditRecord, ImperativeShell, Kinded } from '@xhis/core';
 import { PostgresShellConflictError } from './conflictError.js';
 import { createPostgresShell } from './postgresShell.js';
+import { appendReadAudit, type ReadAuditEntry } from './readAudit.js';
 import { createPostgresRelayCursor, readEffectsAfter, type CommittedEffects, type PostgresRelayCursor } from './relay.js';
 import { ensureSchema } from './schema.js';
 
@@ -22,6 +23,9 @@ export interface PostgresShellHandle {
     TEffect,
     TAuditRecord
   >;
+  /** Durably records one read of patient data for this handle's tenant.
+   * Rejects if it cannot be written. */
+  appendReadAudit(entry: ReadAuditEntry): Promise<void>;
   /**
    * A shell for a second, derived stream of this tenant, such as the lab's
    * own state fed by a relay from the clinical stream. It is stored under
@@ -57,6 +61,7 @@ export function createPostgresShellHandle(options: {
   const pool = new Pool({ connectionString: options.connectionString });
   return {
     createShell: () => createPostgresShell(pool, options.tenantId),
+    appendReadAudit: (entry) => appendReadAudit(pool, options.tenantId, entry),
     createStreamShell: (stream) => {
       if (!STREAM_NAME.test(stream)) {
         throw new RangeError('a stream name must be lower-case letters, digits and hyphens, starting with a letter');

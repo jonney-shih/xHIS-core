@@ -90,6 +90,7 @@ export async function createPostgresServices(options: {
       >(),
     outpatientApprovalPolicy: options.approvalPolicy.policy,
     outpatientApprovalPolicyVersion: options.approvalPolicy.version,
+    readAudit: { record: (entry) => handle.appendReadAudit(entry) },
     isCommitConflict: isPostgresShellConflict,
     close: () => handle.close(),
   };

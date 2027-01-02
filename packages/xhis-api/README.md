@@ -216,5 +216,10 @@ that in the first version of this wiring.
 Unless `XHIS_API_APPROVAL_POLICY_FILE` is given, the approval policy is the
 `EXAMPLE_` placeholder, not a real one. Roles can come from a directory (below),
 but **who the caller is** is still the stub token: no real SSO/session
-management. No need-to-know policy beyond "a known identity with a role", and
-no access audit beyond a structured log line per read.
+management. Reads are limited to a role allowlist (`physician` by default) with
+no need-to-know rule beyond role (nothing like "only my patients"), and every
+read is recorded in a read audit before the data is returned: `xhis_read_audit`
+in Postgres (append-only, tenant-isolated), in memory otherwise. If the audit
+cannot be written the read is refused with `503 audit_unavailable`. Refusals of
+a known caller are recorded too; 401, 404 and 429 are not. Retention and what
+the regulator requires are undecided.

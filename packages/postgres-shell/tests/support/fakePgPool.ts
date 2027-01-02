@@ -121,6 +121,9 @@ export function createFakePgPool(): FakePgPool {
         if (sql.startsWith('SELECT to_regclass($1)')) {
           return { rows: [{ present: controls.schemaState !== 'missing' }] };
         }
+        if (sql.includes('FROM pg_trigger')) {
+          return { rows: [{ present: controls.schemaState !== 'missing' }] };
+        }
         if (sql.startsWith("SELECT set_config(")) {
           return { rows: [{ set_config: params[0] }] };
         }

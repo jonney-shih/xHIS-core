@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { RateLimiter } from '../rateLimit.js';
+import type { ReadAuditSink } from '../readAudit.js';
 
 /**
  * Which roles may READ clinical data. Separate from who may write: a
@@ -10,11 +11,25 @@ import type { RateLimiter } from '../rateLimit.js';
  *
  * Fails closed: a request with no resolved caller is refused.
  */
-export function requireReadRole(allowedRoles: ReadonlySet<string>) {
+export function requireReadRole(allowedRoles: ReadonlySet<string>, audit: ReadAuditSink, clock: () => Date) {
   return async function gate(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const roles = request.caller?.roles ?? [];
     if (!roles.some((role) => allowedRoles.has(role))) {
       request.log.warn({ actorId: request.actorId }, 'caller holds no role permitted to read clinical data');
+      // Nothing is disclosed by this refusal, so a failing audit write does
+      // not change the answer -- but an attempt by a known person to read
+      // patient data is exactly what the audit exists to show.
+      const encounterId = (request.params as { id?: string } | undefined)?.id;
+      await audit
+        .record({
+          occurredAt: clock().toISOString(),
+          actorId: request.actorId as string,
+          outcome: 'denied',
+          resource: encounterId === undefined ? 'encounters' : 'encounter',
+          ...(encounterId !== undefined && { encounterId }),
+          patientIds: [],
+        })
+        .catch((error: unknown) => request.log.error({ err: error }, 'read audit write failed for a denied read'));
       return reply.status(403).send({ error: { code: 'forbidden' } });
     }
   };

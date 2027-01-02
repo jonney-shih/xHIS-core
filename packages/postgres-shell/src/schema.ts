@@ -64,6 +64,39 @@ CREATE TABLE IF NOT EXISTS xhis_shell_audit (
 
 CREATE INDEX IF NOT EXISTS xhis_shell_audit_tenant_seq_idx ON xhis_shell_audit (tenant_id, seq);
 
+-- Who READ which patient's record. Separate from xhis_shell_audit (which
+-- records writes/decisions, shaped by instructions): a read has no
+-- instruction, and whether the two streams are ever merged is an open
+-- decision (docs/GO_LIVE_GAP_ASSESSMENT.md A5). Append-only: the trigger
+-- below refuses UPDATE and DELETE, so an application bug cannot rewrite
+-- history. It does NOT stop a database owner from dropping the trigger --
+-- that needs separate database privileges and retention controls.
+CREATE TABLE IF NOT EXISTS xhis_read_audit (
+  tenant_id TEXT NOT NULL,
+  seq BIGSERIAL PRIMARY KEY,
+  occurred_at TIMESTAMPTZ NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actor_id TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  encounter_id TEXT,
+  patient_ids TEXT[] NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS xhis_read_audit_tenant_seq_idx ON xhis_read_audit (tenant_id, seq);
+CREATE INDEX IF NOT EXISTS xhis_read_audit_tenant_actor_idx ON xhis_read_audit (tenant_id, actor_id, seq);
+
+CREATE OR REPLACE FUNCTION xhis_read_audit_append_only() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'xhis_read_audit is append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS xhis_read_audit_no_rewrite ON xhis_read_audit;
+CREATE TRIGGER xhis_read_audit_no_rewrite
+  BEFORE UPDATE OR DELETE ON xhis_read_audit
+  FOR EACH ROW EXECUTE FUNCTION xhis_read_audit_append_only();
+
 CREATE TABLE IF NOT EXISTS xhis_relay_cursors (
   tenant_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -76,6 +109,8 @@ ALTER TABLE xhis_shell_commits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_commits FORCE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_audit ENABLE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_audit FORCE ROW LEVEL SECURITY;
+ALTER TABLE xhis_read_audit ENABLE ROW LEVEL SECURITY;
+ALTER TABLE xhis_read_audit FORCE ROW LEVEL SECURITY;
 ALTER TABLE xhis_relay_cursors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE xhis_relay_cursors FORCE ROW LEVEL SECURITY;
 
@@ -85,6 +120,10 @@ CREATE POLICY xhis_shell_commits_tenant_isolation ON xhis_shell_commits
 
 DROP POLICY IF EXISTS xhis_shell_audit_tenant_isolation ON xhis_shell_audit;
 CREATE POLICY xhis_shell_audit_tenant_isolation ON xhis_shell_audit
+  USING (tenant_id = current_setting('app.tenant_id', true));
+
+DROP POLICY IF EXISTS xhis_read_audit_tenant_isolation ON xhis_read_audit;
+CREATE POLICY xhis_read_audit_tenant_isolation ON xhis_read_audit
   USING (tenant_id = current_setting('app.tenant_id', true));
 
 DROP POLICY IF EXISTS xhis_relay_cursors_tenant_isolation ON xhis_relay_cursors;
@@ -100,12 +139,16 @@ const EXPECTED_TABLES: ReadonlyArray<{ table: string; policy: string }> = [
   { table: 'xhis_shell_commits', policy: 'xhis_shell_commits_tenant_isolation' },
   { table: 'xhis_shell_audit', policy: 'xhis_shell_audit_tenant_isolation' },
   { table: 'xhis_relay_cursors', policy: 'xhis_relay_cursors_tenant_isolation' },
+  { table: 'xhis_read_audit', policy: 'xhis_read_audit_tenant_isolation' },
 ];
 const EXPECTED_INDEX = 'xhis_shell_audit_tenant_seq_idx';
+/** The read audit's append-only guard: without it the table would accept
+ * UPDATE and DELETE, so "in place" must mean the trigger exists too. */
+const EXPECTED_TRIGGER = 'xhis_read_audit_no_rewrite';
 
 /** Whether everything `POSTGRES_SHELL_SCHEMA_SQL` creates is already there:
- * all three tables, row-level security enabled *and forced* on each, each
- * table's isolation policy, and the audit index.
+ * all four tables, row-level security enabled *and forced* on each, each
+ * table's isolation policy, the audit index, and the read audit's append-only trigger.
  *
  * It reads only the system catalogs. That matters: `to_regclass` does not
  * lock the table it resolves, and `pg_class` / `pg_policy` are plain
@@ -127,7 +170,12 @@ export async function schemaIsInPlace(client: PoolClient): Promise<boolean> {
     'SELECT to_regclass($1) IS NOT NULL AS present',
     [EXPECTED_INDEX],
   );
-  return index.rows[0]?.present === true;
+  if (index.rows[0]?.present !== true) return false;
+  const trigger = await client.query<{ present: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = $1 AND tgrelid = to_regclass('xhis_read_audit') AND NOT tgisinternal) AS present",
+    [EXPECTED_TRIGGER],
+  );
+  return trigger.rows[0]?.present === true;
 }
 
 /** Creates (or, on a later call, confirms) the schema `createPostgresShell`

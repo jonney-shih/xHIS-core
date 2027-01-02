@@ -7,7 +7,7 @@ import { ensureSchema, schemaIsInPlace } from '../src/schema.js';
  * missing. The unit tests use a fake pool that does not run that SQL, so
  * these run it against real catalogs: that the real schema counts as in
  * place, that a missing piece (a table, forced row-level security, a
- * policy, the index) does not, and that, when it is in place, starting an
+ * policy, the index, the read audit's trigger) does not, and that, when it is in place, starting an
  * instance does not wait on a lock a running transaction holds.
  *
  * The drifted states are built from TEMP tables: they live in this
@@ -35,7 +35,7 @@ describe.skipIf(!connectionString)('schemaIsInPlace against real catalogs', () =
       // Temp tables die with the session; drop them anyway so a pooled connection is left clean.
       return await fn(client);
     } finally {
-      await client.query('DROP TABLE IF EXISTS pg_temp.xhis_shell_commits, pg_temp.xhis_shell_audit, pg_temp.xhis_relay_cursors');
+      await client.query('DROP TABLE IF EXISTS pg_temp.xhis_shell_commits, pg_temp.xhis_shell_audit, pg_temp.xhis_relay_cursors, pg_temp.xhis_read_audit');
       await client.query('RESET search_path');
       client.release();
     }
@@ -45,14 +45,20 @@ describe.skipIf(!connectionString)('schemaIsInPlace against real catalogs', () =
     xhis_shell_commits: 'tenant_id TEXT NOT NULL, version BIGINT NOT NULL',
     xhis_shell_audit: 'tenant_id TEXT NOT NULL, seq BIGSERIAL',
     xhis_relay_cursors: 'tenant_id TEXT NOT NULL, name TEXT NOT NULL',
+    xhis_read_audit: 'tenant_id TEXT NOT NULL, seq BIGSERIAL',
   };
 
   /** Temp copies of all three tables, each fully set up unless told otherwise. The session then sees only its own
    * temp schema, so a piece left out is genuinely missing rather than falling through to the real one. */
   async function buildTempSchema(
     client: PoolClient,
-    opts: { skipTable?: string; noForce?: string; noPolicy?: string; noIndex?: boolean } = {},
+    opts: { skipTable?: string; noForce?: string; noPolicy?: string; noIndex?: boolean; noTrigger?: boolean } = {},
   ): Promise<void> {
+    // The real guard function, schema-qualified before the search path is narrowed to pg_temp.
+    const fn = await client.query<{ name: string }>(
+      `SELECT quote_ident(n.nspname) || '.' || quote_ident(p.proname) AS name
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.proname = 'xhis_read_audit_append_only'`,
+    );
     await client.query('SET search_path TO pg_temp');
     for (const [table, columns] of Object.entries(COLUMNS)) {
       if (table === opts.skipTable) continue;
@@ -64,6 +70,12 @@ describe.skipIf(!connectionString)('schemaIsInPlace against real catalogs', () =
           `CREATE POLICY ${table}_tenant_isolation ON pg_temp.${table} USING (tenant_id = current_setting('app.tenant_id', true))`,
         );
       }
+    }
+    if (!opts.noTrigger && opts.skipTable !== 'xhis_read_audit') {
+      await client.query(
+        `CREATE TRIGGER xhis_read_audit_no_rewrite BEFORE UPDATE OR DELETE ON pg_temp.xhis_read_audit
+           FOR EACH ROW EXECUTE FUNCTION ${fn.rows[0]!.name}()`,
+      );
     }
     if (!opts.noIndex && opts.skipTable !== 'xhis_shell_audit') {
       await client.query('CREATE INDEX xhis_shell_audit_tenant_seq_idx ON pg_temp.xhis_shell_audit (tenant_id, seq)');
@@ -88,6 +100,8 @@ describe.skipIf(!connectionString)('schemaIsInPlace against real catalogs', () =
     ['row-level security is not forced on one table', { noForce: 'xhis_shell_audit' }],
     ['a table has lost its isolation policy', { noPolicy: 'xhis_shell_commits' }],
     ['the audit index is missing', { noIndex: true }],
+    ['the read audit has lost its append-only trigger', { noTrigger: true }],
+    ['the read audit table is missing', { skipTable: 'xhis_read_audit' }],
   ])('does not count the schema as in place when %s', async (_label, opts) => {
     await withSession(async (client) => {
       await buildTempSchema(client, opts);

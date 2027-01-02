@@ -139,9 +139,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       now: () => clock().getTime(),
     });
     void clinicalScope.register(async (readScope) => {
-      readScope.addHook('onRequest', requireReadRole(readRoles));
+      readScope.addHook('onRequest', requireReadRole(readRoles, services.readAudit, clock));
       readScope.addHook('onRequest', rateLimitByActor(readLimiter));
-      registerEncounterRoutes(readScope, services);
+      registerEncounterRoutes(readScope, services, clock);
     });
   });
 
