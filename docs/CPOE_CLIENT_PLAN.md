@@ -103,10 +103,11 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    `xhis-api`) of the packages that may import the entry point at all, and
    `xhis-api` has its own `coreBoundary.guard.test.ts` that allows exactly
    `@xhis/core` and `@xhis/core/clinical`. The entry point deliberately
-   exports no ID constructors and exactly one outbox relay
+   exports no ID constructors and exactly three outbox relays
    (`relayOutpatientEffectsToLabFrom`, added for the order-status work in
-   step 7): nothing else outside `xhis-core` has needed one yet; add them
-   when a real caller does.
+   step 7, and the imaging and pharmacy ones added for the same work): nothing
+   else outside `xhis-core` has needed one yet; add them when a real caller
+   does.
 2. ~~**`xhis-api` skeleton**: server, config, health check, in-memory
    shell wiring; extend the boundary guard so HTTP frameworks are
    allowed in this package but still banned in `xhis-core`.~~
@@ -203,18 +204,20 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
      real `@xhis/api`, including a dropped response and a retry.
    - **Pharmacy: done, and deliberately minimal.** A prescription is only a
      `medicationCode` today -- no quantity, dose, route, frequency or
-     duration, no allergy or interaction check, and the API delivers nothing
-     to a pharmacy (only lab orders are relayed), so the order is recorded on
-     the encounter and goes no further (`GO_LIVE_GAP_ASSESSMENT.md`). The form
+     duration, no allergy or interaction check, and although the API now
+     delivers the order into the pharmacy's record (step 7) there is no
+     pharmacist screen, so nobody at the pharmacy is known to have seen it
+     (`GO_LIVE_GAP_ASSESSMENT.md`, `PHARMACY_QUESTIONS.md`). The form
      adds no fields the server does not take -- what a prescription contains
      is the pharmacy department's to define -- and instead says, beside the
      field and before anything is sent, exactly what the order does not carry
      or do (`ORDER_FORMS.pharmacy.notice`). That sentence is a statement about
-     the system as built: when a pharmacy relay or any of those fields land,
-     it must change in the same commit. Verified in a real Chromium against a
+     the system as built: when a pharmacist screen or any of those fields
+     land, it must change in the same commit. Verified in a real Chromium against a
      real `@xhis/api`, including a dropped response followed by a retry (same
-     order id, "already placed", one order on the server). Imaging has the
-     same "recorded but not delivered" gap; its form does not say so yet.
+     order id, "already placed", one order on the server). The imaging form
+     carries the same kind of notice (`ORDER_FORMS.imaging.notice`): what it
+     records (the modality only) and that no radiology screen exists.
    - **SOAP note screen: not started.**
 7. AI-proposal approval screen using the existing `UiRenderOutcome`.
 
@@ -226,25 +229,32 @@ domain itself doesn't model them yet), and any visual design system.
 
 ## Risks
 
-- Order-status feedback to the physician depends on the outbox relay
-  running. **Done for lab orders** (step 7): `xhis-api` runs the relay on a
-  timer and reports "awaiting the lab" / received / resulted / cancelled /
-  unknown per order. Still open: a relay that is failing is indistinguishable
-  from one that is merely slow (no lag metric or `/readyz` signal), a refused
-  order is skipped rather than retried or dead-lettered, and imaging and
-  pharmacy orders are not delivered or followed at all.
+- Order-status feedback to the physician depends on the outbox relays
+  running. **Done for lab, imaging and pharmacy orders** (step 7): `xhis-api`
+  runs one relay per department on a timer and reports awaiting / received /
+  (performed) / completed / cancelled / unknown per order. Still open: a relay
+  that is failing is indistinguishable from one that is merely slow (no lag
+  metric or `/readyz` signal), a refused order is skipped rather than retried
+  or dead-lettered, and "received" only means the order is in that
+  department's record -- no department has a screen, so the encounter screen
+  says that beside the list.
 - CPOE is high-stakes: the UI must show the server's rejection reasons
   verbatim and never optimistically display an order as placed.
-7. ~~**Order status after placing (lab first).**~~ **Done for lab orders:**
-   `xhis-api` delivers committed CPOE lab orders to the lab on a timer
-   (`XHIS_API_RELAY_INTERVAL_SECONDS`, default 5s, 0 = off) and
-   `GET /encounters/:id` carries a `fulfilment` per order; the client shows it
-   with a refresh button. On Postgres the lab's state is a second stream of the
-   tenant (`<tenant>#lab`) and the relay position is a row in
-   `xhis_relay_cursors`, so both survive a restart; two instances relaying at
+7. ~~**Order status after placing.**~~ **Done for lab, imaging and pharmacy
+   orders** (lab first, then the other two the same way): `xhis-api` delivers
+   committed CPOE orders to each department on a timer, one loop per
+   department (`XHIS_API_RELAY_INTERVAL_SECONDS`, default 5s, 0 = off), and
+   `GET /encounters/:id` carries a `fulfilment` (`department`, `stage`) per
+   order; the client shows it with a refresh button, in each department's own
+   words, and says beside the list that "received" does not mean anyone has
+   seen the order. A department whose state cannot be read makes only its own
+   orders "unknown". On Postgres each department's state is its own stream of
+   the tenant (`<tenant>#lab`, `#imaging`, `#pharmacy`) and each relay
+   position is a row in `xhis_relay_cursors`, so both survive a restart; two instances relaying at
    once deliver each order once, checked against a real Postgres. To make that
    possible `@xhis/core`'s relay and cursor accept asynchronous readers, the
-   clinical entry point exports `relayOutpatientEffectsToLabFrom`, and
+   clinical entry point exports `relayOutpatientEffectsToLabFrom` (and the
+   imaging and pharmacy equivalents), and
    `ensureSchema` now runs behind an advisory lock (two instances starting
    together used to deadlock on the DDL; found by these tests) and, when the
    tables, forced row-level security, policies and index are all already
@@ -254,5 +264,6 @@ domain itself doesn't model them yet), and any visual design system.
    writes; CI caught the same race once). A policy or index that already
    exists is therefore no longer re-created on every start; changing one needs
    an explicit migration. **Not done:**
-   imaging and pharmacy delivery and status, result text, a lag metric or
-   readiness signal for a stuck relay, dead-lettering of a refused order.
+   any department-side screen, so nothing is known to have been seen or
+   acted on; result and report text, a lag metric or readiness signal for a
+   stuck relay, dead-lettering of a refused order.

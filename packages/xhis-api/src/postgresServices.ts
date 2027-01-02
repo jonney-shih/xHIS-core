@@ -1,16 +1,29 @@
 import {
   type HumanActionAuditRecord,
+  type ImagingContext,
+  type ImagingEffect,
+  type ImagingInstruction,
   type LabContext,
   type LabEffect,
   type LabInstruction,
   type OutpatientContext,
   type OutpatientEffect,
   type OutpatientInstruction,
+  type PharmacyContext,
+  type PharmacyEffect,
+  type PharmacyInstruction,
 } from '@xhis/core/clinical';
 import { createPostgresShellHandle, isPostgresShellConflict } from '@xhis/postgres-shell';
 import type { LoadedApprovalPolicy } from './approvalPolicy.js';
 import { DEFAULT_EFFECT_READ_LIMIT } from '@xhis/postgres-shell';
-import { EMPTY_LAB_CONTEXT, runLabRelayPass } from './labRelay.js';
+import {
+  EMPTY_IMAGING_CONTEXT,
+  EMPTY_LAB_CONTEXT,
+  EMPTY_PHARMACY_CONTEXT,
+  runImagingRelayPass,
+  runLabRelayPass,
+  runPharmacyRelayPass,
+} from './departmentRelay.js';
 import type { ApiServices, IdentitySource } from './services.js';
 
 /**
@@ -31,9 +44,13 @@ export async function createPostgresServices(options: {
   const handle = createPostgresShellHandle({ connectionString: options.connectionString, tenantId: options.tenantId });
   await handle.ensureSchema();
 
-  // The lab's state is its own stream, fed only by the relay below.
+  // Each department's state is its own stream, fed only by its relay below.
   const labShell = () => handle.createStreamShell<LabContext, LabInstruction, LabEffect>('lab');
-  const relayCursor = handle.relayCursor('outpatient-to-lab');
+  const imagingShell = () => handle.createStreamShell<ImagingContext, ImagingInstruction, ImagingEffect>('imaging');
+  const pharmacyShell = () => handle.createStreamShell<PharmacyContext, PharmacyInstruction, PharmacyEffect>('pharmacy');
+  const labCursor = handle.relayCursor('outpatient-to-lab');
+  const imagingCursor = handle.relayCursor('outpatient-to-imaging');
+  const pharmacyCursor = handle.relayCursor('outpatient-to-pharmacy');
 
   return {
     identityProvider: options.identity.provider,
@@ -42,11 +59,27 @@ export async function createPostgresServices(options: {
       runLabRelayPass({
         readEffectsAfter: (fromIndex) => handle.readEffectsAfter<OutpatientEffect>(fromIndex),
         batchSize: DEFAULT_EFFECT_READ_LIMIT,
-        cursor: relayCursor,
+        cursor: labCursor,
         // A fresh shell per pass, for the same reason as `openShell`.
-        labShell: labShell(),
+        shell: labShell(),
+      }),
+    relayToImaging: () =>
+      runImagingRelayPass({
+        readEffectsAfter: (fromIndex) => handle.readEffectsAfter<OutpatientEffect>(fromIndex),
+        batchSize: DEFAULT_EFFECT_READ_LIMIT,
+        cursor: imagingCursor,
+        shell: imagingShell(),
+      }),
+    relayToPharmacy: () =>
+      runPharmacyRelayPass({
+        readEffectsAfter: (fromIndex) => handle.readEffectsAfter<OutpatientEffect>(fromIndex),
+        batchSize: DEFAULT_EFFECT_READ_LIMIT,
+        cursor: pharmacyCursor,
+        shell: pharmacyShell(),
       }),
     readLab: async () => (await labShell().readLatest()) ?? EMPTY_LAB_CONTEXT,
+    readImaging: async () => (await imagingShell().readLatest()) ?? EMPTY_IMAGING_CONTEXT,
+    readPharmacy: async () => (await pharmacyShell().readLatest()) ?? EMPTY_PHARMACY_CONTEXT,
     // A new shell per call, on purpose: see `ApiServices.openShell`.
     openShell: () =>
       handle.createShell<

@@ -26,7 +26,7 @@
 | A3 | **没有真实认证/会话** | `IdentityProvider` 只能把"已声明的 actorId"解析成角色。LDAP 实现已有（#61），`xhis-api` 现在也能从目录取角色（`XHIS_LDAP_*`，见其 README；只对本地 OpenLDAP 验证过，**没有对 Active Directory 验证**；接 Postgres 时现在必须用目录取角色，`XHIS_API_DEV_IDENTITIES` 会被启动时拒绝、且没有开关可绕过；搜索已分页，在本地 OpenLDAP 把单次上限压到 10 条、放 40 人验证过读得全，但没在真实的 1000 人以上目录上跑过；嵌套群组不展开），但没有任何东西确认调用者是谁（token/session/SSO，目前仍是 stub）。 | P0 |
 | A4 | **所有 `ApprovalPolicy` 都是 `EXAMPLE_` 占位** | `AGENTIC_LAYER.md` 明说"ships no production-ready ApprovalPolicy for any domain"。谁起草、谁签核、如何留档，都未设计。**机制已补一部分**：`xhis-api` 可从部署提供的文件载入政策、启动时严格校验、持久化部署必须提供，并把政策版本写进每笔审计（见 `APPROVAL_POLICY.md`）。**政策内容本身仍是院方的决定，尚未提供**，所以这一项仍是 P0。 | P0 |
 | A5 | **审计的完整性与存放未定** | 人工路径与 agentic 路径的审计是否合并同一个 store，文档标注 Still open。法规对病历修改痕迹、保存年限的要求**待确认**。另：`actHuman` 原本先提交、后写审计（两个独立事务，中间失败会留下**有医令、无审计**）；现在在 Postgres 上是**同一个事务**（`commitAndAudit`），审计写不进去时医令一并回滚，已在真实 Postgres 上验证。**没测**进程被强制终止在事务中途（依赖 Postgres 自身的原子性）；内存、文件、SQLite 三种 shell 仍是两步写。**读取审计**：`xhis-api` 的读接口现在在返回数据**之前**把“谁、何时、读了哪些病人”写进 Postgres 的 `xhis_read_audit`（仅追加、触发器拒绝 UPDATE/DELETE、按租户行级隔离），写不进去就返回 503 而不是放行；被角色拒绝的已知身份也会留下记录。已在真实 Postgres 上验证。**仍未定/未做**：保存年限与法规要求、审计与写入审计是否合并、数据库属主仍可删除触发器（需要另外的权限与留存控制）、未认证(401)与被限流(429)的请求只有日志没有审计。 | P0 |
-| A6 | **运行层只做了一半** | `xhis-api` 现在按定时器运行 outpatient→lab 这一条 relay（可多实例同时跑、崩溃后重放无害，已对真实 Postgres 验证），并在 `GET /encounters/:id` 报告每张检验单的状态。**仍缺**：imaging、pharmacy 的 relay 没人跑；被拒绝的订单会被跳过（不重试、无死信、无告警），之后永远显示"检验科尚未收到"；relay 卡住和"只是慢"在画面上无法区分（没有延迟指标，`/readyz` 也不反映）。 | P0 |
+| A6 | **运行层只做了一半** | `xhis-api` 现在按定时器运行 outpatient→lab、→imaging、→pharmacy 三条 relay（每科一个循环和各自的游标，可多实例同时跑、崩溃后重放无害，已对真实 Postgres 验证），并在 `GET /encounters/:id` 报告每张医令的状态；某一科读不到时只有它的医令显示"状态未知"。**仍缺**：三个科室都没有作业画面或接口，所以"已收到"只表示该科的记录里有这笔，不代表有人看到或处理；被拒绝的订单会被跳过（不重试、无死信、无告警），之后永远显示"尚未收到"；relay 卡住和"只是慢"在画面上无法区分（没有延迟指标，`/readyz` 也不反映）。 | P0 |
 | A7 | **术语与编码缺失** | `testCode`、`medicationCode`、`modality` 都是自由字符串，没有对应 LOINC、药品代码（健保/ATC）、检查码、ICD。**待确认**：本院采用哪套。 | P1 |
 | A8 | **PII 保护很窄** | 现有 PDPA 规则（`createRationalePiiScanVerifier`）只扫 agent 提案的 rationale 文字，不是数据层面的个资保护、存取记录或脱敏。个资法/医疗法合规**待确认**。 | P1 |
 | A9 | **没有健保申报** | `ledger` 只是借贷平衡的分录，没有费用项目、批价、健保申报格式。**待确认**院内需求范围。 | P1 |
@@ -40,6 +40,8 @@
 ## B. 药物流程（Drug / Medication）
 
 ### 现有模型
+（需要院方定义的部分，已整理成可以直接拿去问的题目：[`PHARMACY_QUESTIONS.md`](PHARMACY_QUESTIONS.md)。）
+
 两个指令：`PrescribeMedication`（只有 `prescriptionId`、`encounterId`、`medicationCode`、时间）和 `DispenseMedication`。状态只有 `prescribed → dispensed`。类型文件自己写明：处方集/交互检查、续开、分次发药"deliberately out of scope"。
 
 ### 完整药物流程与缺口

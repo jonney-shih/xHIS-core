@@ -25,6 +25,8 @@ export const ORDER_FORMS: Readonly<
     codeLabel: '檢查種類（modality）',
     empty: '請輸入檢查種類。',
     tooLong: '檢查種類太長（最多 128 個字元）。',
+    // Facts about the system as built, not advice: a physician must not be left to assume the rest is handled.
+    notice: '這張醫令只記錄檢查種類：沒有檢查部位、側別、臨床適應症與緊急程度；下單後會記入放射科的系統，但目前放射科沒有作業畫面，不代表已有人安排檢查。',
   },
   pharmacy: {
     heading: '開立藥物醫令',
@@ -32,7 +34,7 @@ export const ORDER_FORMS: Readonly<
     empty: '請輸入藥品代碼。',
     tooLong: '藥品代碼太長（最多 128 個字元）。',
     // Facts about the system as built, not advice: a physician must not be left to assume the rest is handled.
-    notice: '這張醫令只記錄藥品代碼：沒有數量、劑量、途徑、頻率與療程；系統不會檢查過敏或藥物交互作用；目前也不會傳送給藥局。',
+    notice: '這張醫令只記錄藥品代碼：沒有數量、劑量、途徑、頻率與療程；系統不會檢查過敏或藥物交互作用；下單後會記入藥局的系統，但目前藥局沒有作業畫面，不代表藥師已看到或處理。',
   },
 };
 

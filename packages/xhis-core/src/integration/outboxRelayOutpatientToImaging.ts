@@ -1,6 +1,7 @@
 import { readCommits } from '../core/io/commitLog.js';
-import type { OutboxCursor } from '../core/io/outboxCursor.js';
+import type { AsyncOutboxCursor, OutboxCursor } from '../core/io/outboxCursor.js';
 import { relayEffects } from '../core/io/relay.js';
+import type { SourceCommit } from '../core/io/relay.js';
 import type { ImagingContext, ImagingEffect } from '../instructions/imaging/types.js';
 import type { OutpatientContext, OutpatientEffect } from '../instructions/outpatient/types.js';
 import type {
@@ -43,8 +44,38 @@ export async function relayOutpatientEffectsToImaging(
   imagingContext: ImagingContext,
   react: OutpatientImagingReactor = reactToOutpatientEffectsForImaging,
 ): Promise<RelayOutpatientEffectsToImagingResult> {
-  return relayEffects<OutpatientContext, OutpatientEffect, ImagingContext, OutpatientImagingReactionOutcome, ImagingEffect>(
+  return relayOutpatientEffectsToImagingFrom(
     (fromIndex) => readCommits<OutpatientContext, OutpatientEffect>(outpatientCommitsFile).slice(fromIndex),
+    cursor,
+    imagingCommitter,
+    imagingEngine,
+    imagingContext,
+    react,
+  );
+}
+
+/**
+ * The same delivery over any source of committed outpatient effects and any
+ * cursor, each of which may be asynchronous -- a database, not a file. This
+ * is what a server that keeps its commits in a database runs; the file
+ * variant above is this one over a local log. Same guarantees as the lab's:
+ * a failed imaging commit leaves the cursor where it was, and delivering an
+ * order twice is reported as `already-ordered`, not committed twice.
+ */
+export async function relayOutpatientEffectsToImagingFrom(
+  readNewCommits: (
+    fromIndex: number,
+  ) =>
+    | readonly SourceCommit<OutpatientContext, OutpatientEffect>[]
+    | Promise<readonly SourceCommit<OutpatientContext, OutpatientEffect>[]>,
+  cursor: AsyncOutboxCursor,
+  imagingCommitter: ImagingCommitter,
+  imagingEngine: ImagingEngineLike,
+  imagingContext: ImagingContext,
+  react: OutpatientImagingReactor = reactToOutpatientEffectsForImaging,
+): Promise<RelayOutpatientEffectsToImagingResult> {
+  return relayEffects<OutpatientContext, OutpatientEffect, ImagingContext, OutpatientImagingReactionOutcome, ImagingEffect>(
+    readNewCommits,
     cursor,
     imagingCommitter,
     imagingContext,

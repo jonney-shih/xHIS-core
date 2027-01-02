@@ -114,7 +114,7 @@ describe('App', () => {
         body: {
           encounter: ENCOUNTER,
           soapNotes: [],
-          orders: placed ? [{ ...pharmacyOrder('server-rx', 'AMOX500'), fulfilment: { tracked: false } }] : [],
+          orders: placed ? [{ ...pharmacyOrder('server-rx', 'AMOX500'), fulfilment: { tracked: true, department: 'pharmacy', stage: 'awaiting' } }] : [],
         },
       }),
       'POST /api/encounters/e1/orders': () => {
@@ -136,7 +136,7 @@ describe('App', () => {
     await waitFor(() => {
       const existing = screen.getByRole('heading', { name: '既有醫令' }).nextElementSibling as HTMLElement;
       expect(within(existing).getByText(/藥物\s+AMOX500/)).toBeTruthy();
-      expect(within(existing).getByText('此類醫令尚未追蹤狀態')).toBeTruthy();
+      expect(within(existing).getByText('已開立，藥局尚未收到')).toBeTruthy();
     });
 
     const post = calls.find((c) => c.method === 'POST')!;

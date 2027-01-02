@@ -209,13 +209,16 @@ describe('what each form says it does not do', () => {
     );
   }
 
-  it('the pharmacy form states that it records only a code, checks nothing and is not sent to the pharmacy', () => {
+  it('the pharmacy form states that it records only a code, checks nothing, and that no one at the pharmacy is known to have seen it', () => {
     renderKind('pharmacy');
     const notice = screen.getByText(/這張醫令只記錄藥品代碼/);
     const text = notice.textContent ?? '';
     expect(text).toContain('沒有數量、劑量、途徑、頻率與療程');
     expect(text).toContain('不會檢查過敏或藥物交互作用');
-    expect(text).toContain('不會傳送給藥局');
+    expect(text).toContain('下單後會記入藥局的系統');
+    expect(text).toContain('藥局沒有作業畫面');
+    expect(text).toContain('不代表藥師已看到或處理');
+    expect(text).not.toContain('不會傳送給藥局');
   });
 
   it('the notice is tied to the field, so a screen reader reads it with the field', () => {
@@ -226,9 +229,22 @@ describe('what each form says it does not do', () => {
     expect(document.getElementById(id as string)?.textContent).toContain('這張醫令只記錄藥品代碼');
   });
 
-  it.each(['lab', 'imaging'] as const)('the %s form carries no such notice', (kind) => {
-    renderKind(kind);
+  it('the imaging form states that it records only a modality, and that no one in radiology is known to have seen it', () => {
+    renderKind('imaging');
+    const text = screen.getByText(/這張醫令只記錄檢查種類/).textContent ?? '';
+    expect(text).toContain('沒有檢查部位、側別、臨床適應症與緊急程度');
+    expect(text).toContain('下單後會記入放射科的系統');
+    expect(text).toContain('放射科沒有作業畫面');
+    expect(text).toContain('不代表已有人安排檢查');
+    expect(text).not.toContain('不會傳送給放射科');
+    const id = screen.getByLabelText('檢查種類（modality）').getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id as string)?.textContent).toContain('這張醫令只記錄檢查種類');
+  });
+
+  it('the lab form carries no such notice: its order is delivered and followed', () => {
+    renderKind('lab');
     expect(screen.queryByText(/這張醫令只記錄/)).toBeNull();
-    expect(screen.getByLabelText(kind === 'lab' ? '檢驗代碼' : '檢查種類（modality）').getAttribute('aria-describedby')).toBeNull();
+    expect(screen.getByLabelText('檢驗代碼').getAttribute('aria-describedby')).toBeNull();
   });
 });

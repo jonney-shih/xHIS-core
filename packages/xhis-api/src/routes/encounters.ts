@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ReadAuditEntry } from '../readAudit.js';
 import type { ApiServices } from '../services.js';
 import { EMPTY_OUTPATIENT_CONTEXT, getEncounterDetail, listEncounters } from '../readModel/encounters.js';
-import type { LabView } from '../readModel/fulfilment.js';
+import type { Departments } from '../readModel/fulfilment.js';
 
 const MAX_PAGE_SIZE = 200;
 const DEFAULT_PAGE_SIZE = 50;
@@ -58,20 +58,12 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
     },
     async (request, reply) => {
       const context = (await services.openShell().readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
-      // The lab's state is read separately from the encounter's. If it cannot
-      // be read the encounter is still served, with each lab order "unknown".
-      let lab: LabView;
-      try {
-        lab = { ok: true, orders: (await services.readLab()).orders };
-      } catch (error) {
-        lab = { ok: false };
-        request.log.warn(
-          { event: 'lab-read-failed', error: error instanceof Error ? error.message : 'unknown' },
-          'lab state unavailable; order status reported as unknown',
-        );
-      }
+      // Each department's state is read separately from the encounter's and
+      // from each other's. One that cannot be read leaves the encounter
+      // served, with only that department's orders "unknown".
+      const departments = await readDepartments(services, request.log);
       const viewerId = request.actorId as string;
-      const detail = getEncounterDetail(context, request.params.id, viewerId, lab);
+      const detail = getEncounterDetail(context, request.params.id, viewerId, departments);
       if (!detail) {
         return reply.status(404).send({ error: { code: 'not_found' } });
       }
@@ -84,6 +76,32 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
       return detail;
     },
   );
+}
+
+type Log = FastifyInstance['log'];
+
+async function readDepartments(services: ApiServices, log: Log): Promise<Departments> {
+  const attempt = async <T>(department: string, read: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await read();
+    } catch (error) {
+      log.warn(
+        { event: `${department}-read-failed`, error: error instanceof Error ? error.message : 'unknown' },
+        `${department} state unavailable; its orders' status reported as unknown`,
+      );
+      return undefined;
+    }
+  };
+  const [lab, imaging, pharmacy] = await Promise.all([
+    attempt('lab', services.readLab),
+    attempt('imaging', services.readImaging),
+    attempt('pharmacy', services.readPharmacy),
+  ]);
+  return {
+    lab: lab === undefined ? { ok: false } : { ok: true, orders: lab.orders },
+    imaging: imaging === undefined ? { ok: false } : { ok: true, studies: imaging.studies },
+    pharmacy: pharmacy === undefined ? { ok: false } : { ok: true, prescriptions: pharmacy.prescriptions },
+  };
 }
 
 /** Records an allowed read. False when it could not be recorded -- the

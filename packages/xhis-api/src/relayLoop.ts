@@ -1,14 +1,14 @@
-import type { LabRelayPass } from './labRelay.js';
+import type { RelayPass } from './departmentRelay.js';
 
 export interface RelayLoopOptions {
-  /** One pass of the delivery (`ApiServices.relayToLab`). */
-  readonly run: () => Promise<LabRelayPass>;
+  /** One pass of a department's delivery (`ApiServices.relayToLab` and its siblings). */
+  readonly run: () => Promise<RelayPass>;
   /** Pause between the end of one pass and the start of the next. */
   readonly intervalMs: number;
   /** A lost race with another instance: expected, retried next pass. */
   readonly isConflict: (error: unknown) => boolean;
   /** Called after each pass that did something or failed something. */
-  readonly onPass?: (pass: LabRelayPass) => void;
+  readonly onPass?: (pass: RelayPass) => void;
   /** A pass failed for a reason other than a lost race. */
   readonly onError: (error: unknown) => void;
 }

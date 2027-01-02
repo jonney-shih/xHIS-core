@@ -61,15 +61,19 @@ proxy that serves `dist/` and forwards `/api` same-origin.
 ## Order status
 
 Each order in an encounter shows where it stands, as the server reports it
-(`fulfilment`): awaiting the lab, received, resulted (and whether corrected),
-cancelled, or **unknown**. A status the client cannot read (missing, malformed,
-a stage it does not know) is shown as unknown, never as waiting or received. It
+(`fulfilment`), in the words of the department that fills it: awaiting, received,
+(imaging) performed, completed (a result or report, and whether corrected; or a
+dispensed medication), cancelled, or **unknown**. "Received" only means the
+order is in that department's record; the screen says so beside the list. A
+status the client cannot read (missing, malformed, a stage it does not know, a
+stage that department cannot have, or one naming a different department than
+the order's own) is shown as unknown, never as waiting or received. It
 is only as fresh as the last read: the *重新整理狀態* button re-reads, and a
 failed re-read keeps the old status on screen flagged as possibly out of date.
 Result text is not shown.
 
 ## Not here yet
 
-Styling, a prescription with more than a medication code (quantity, dose, route, frequency, duration, allergy and interaction checks: the pharmacy department defines it, the server and core do not have it, and the pharmacy form says so), a SOAP note screen, imaging and pharmacy order status (lab orders show theirs), showing results, real SSO,
+Styling, a prescription with more than a medication code (quantity, dose, route, frequency, duration, allergy and interaction checks: the pharmacy department defines it, the server and core do not have it, and the pharmacy form says so), a SOAP note screen, a lab, radiology or pharmacy work screen (an order is shown as received once it is in that department's record, and the encounter screen says that is not the same as someone having seen it), showing results, real SSO,
 i18n (strings are inline Traditional Chinese), React lint rules, a production
 server for the built bundle.

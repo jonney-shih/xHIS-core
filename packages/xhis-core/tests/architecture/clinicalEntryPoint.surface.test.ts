@@ -34,12 +34,17 @@ describe('@xhis/core/clinical surface', () => {
     expect(typeof clinical.resolveActorForInstructions).toBe('function');
   });
 
-  it('exports exactly one outbox relay (outpatient -> lab) and no ID constructor', () => {
-    // The lab relay is the one a database-backed server has to run for a
-    // lab order to reach the lab. Every other relay stays unexported until a
-    // real caller needs it: add it to this list in the same change.
+  it('exports exactly three outbox relays (outpatient -> lab, imaging, pharmacy) and no ID constructor', () => {
+    // These are the relays a database-backed server has to run for an order
+    // to reach the department that fills it. Every other relay stays
+    // unexported until a real caller needs it: add it to this list in the
+    // same change.
     const names = Object.keys(clinical);
-    expect(names.filter((name) => /relay/i.test(name))).toEqual(['relayOutpatientEffectsToLabFrom']);
+    expect(names.filter((name) => /relay/i.test(name)).sort()).toEqual([
+      'relayOutpatientEffectsToImagingFrom',
+      'relayOutpatientEffectsToLabFrom',
+      'relayOutpatientEffectsToPharmacyFrom',
+    ]);
     expect(names.filter((name) => /Id$/.test(name))).toEqual([]);
   });
 });
