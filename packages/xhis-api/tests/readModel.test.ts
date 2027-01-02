@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { OutpatientContext } from '@xhis/core/clinical';
 import { getEncounterDetail, listEncounters } from '../src/readModel/encounters.js';
+import type { LabView } from '../src/readModel/fulfilment.js';
+
+const LAB_UNREAD: LabView = { ok: false };
 
 // Branded id types have no runtime effect, so plain strings are cast in the fixture.
 const ctx = {
@@ -47,19 +50,19 @@ describe('listEncounters', () => {
 
 describe('getEncounterDetail', () => {
   it('returns only that encounter\'s notes and orders, oldest first', () => {
-    const detail = getEncounterDetail(ctx, 'e1', 's1')!;
+    const detail = getEncounterDetail(ctx, 'e1', 's1', LAB_UNREAD)!;
     expect(detail.encounter.encounterId).toBe('e1');
     expect(detail.soapNotes.map((n) => n.noteId)).toEqual(['n1', 'n2']);
     expect(detail.orders.map((o) => o.orderId)).toEqual(['o1']);
   });
 
   it('shows a draft note only to its author; a finalized note to any viewer', () => {
-    expect(getEncounterDetail(ctx, 'e1', 's1')!.soapNotes.map((n) => n.noteId)).toEqual(['n1', 'n2']);
+    expect(getEncounterDetail(ctx, 'e1', 's1', LAB_UNREAD)!.soapNotes.map((n) => n.noteId)).toEqual(['n1', 'n2']);
     // Someone else sees the finalized note n2 but not the author's draft n1.
-    expect(getEncounterDetail(ctx, 'e1', 's2')!.soapNotes.map((n) => n.noteId)).toEqual(['n2']);
+    expect(getEncounterDetail(ctx, 'e1', 's2', LAB_UNREAD)!.soapNotes.map((n) => n.noteId)).toEqual(['n2']);
   });
 
   it('is undefined for an unknown encounter', () => {
-    expect(getEncounterDetail(ctx, 'nope', 's1')).toBeUndefined();
+    expect(getEncounterDetail(ctx, 'nope', 's1', LAB_UNREAD)).toBeUndefined();
   });
 });

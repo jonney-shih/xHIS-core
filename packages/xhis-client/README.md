@@ -58,8 +58,18 @@ proxy that serves `dist/` and forwards `/api` same-origin.
 | `src/components/` | token gate, encounter list, encounter detail, `OrderForm` (lab and imaging) |
 | `tests/architecture/` | the boundary guard CI runs |
 
+## Order status
+
+Each order in an encounter shows where it stands, as the server reports it
+(`fulfilment`): awaiting the lab, received, resulted (and whether corrected),
+cancelled, or **unknown**. A status the client cannot read (missing, malformed,
+a stage it does not know) is shown as unknown, never as waiting or received. It
+is only as fresh as the last read: the *重新整理狀態* button re-reads, and a
+failed re-read keeps the old status on screen flagged as possibly out of date.
+Result text is not shown.
+
 ## Not here yet
 
-Styling, a pharmacy form (blocked on the pharmacy department defining a prescription), a SOAP note screen, order status after relay, real SSO,
+Styling, a pharmacy form (blocked on the pharmacy department defining a prescription), a SOAP note screen, imaging and pharmacy order status (lab orders show theirs), showing results, real SSO,
 i18n (strings are inline Traditional Chinese), React lint rules, a production
 server for the built bundle.

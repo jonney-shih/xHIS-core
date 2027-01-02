@@ -65,6 +65,13 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
       await inTenant(tenantId, async (client) => {
         await client.query('DELETE FROM xhis_shell_commits WHERE tenant_id = $1', [tenantId]);
         await client.query('DELETE FROM xhis_shell_audit WHERE tenant_id = $1', [tenantId]);
+        await client.query('DELETE FROM xhis_relay_cursors WHERE tenant_id = $1', [tenantId]);
+      });
+      // The lab's own stream is stored under a derived tenant key.
+      const labKey = `${tenantId}#lab`;
+      await inTenant(labKey, async (client) => {
+        await client.query('DELETE FROM xhis_shell_commits WHERE tenant_id = $1', [labKey]);
+        await client.query('DELETE FROM xhis_shell_audit WHERE tenant_id = $1', [labKey]);
       });
     }
     await pool.end();
@@ -263,5 +270,108 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
       ids.map(async (orderId, i) => ({ orderId, status: (await post(i % 2 === 0 ? a.app : b.app, lab(orderId))).statusCode })),
     );
     await expectNothingLost(tenantId, a.app, results);
+  });
+
+  describe('order status after placing (lab relay)', () => {
+    const statusOf = async (app: Awaited<ReturnType<typeof boot>>['app'], orderId: string) => {
+      const detail = await app.inject({ method: 'GET', url: '/encounters/e1', headers: bearer(PHYSICIAN.id) });
+      expect(detail.statusCode).toBe(200);
+      return (detail.json().orders as { orderId: string; fulfilment: unknown }[]).find((o) => o.orderId === orderId)?.fulfilment;
+    };
+    const labOrdersOf = (tenantId: string) =>
+      inTenant(`${tenantId}#lab`, async (c) =>
+        (await c.query<{ context: { orders: Record<string, unknown> } }>('SELECT context FROM xhis_shell_commits ORDER BY version DESC LIMIT 1')).rows[0]?.context.orders ?? {},
+      );
+    /** Run passes until nothing more happens, tolerating a lost race with the other instance. */
+    async function drain(instances: ApiServices[]): Promise<void> {
+      for (let round = 0; round < 10; round += 1) {
+        const results = await Promise.allSettled(instances.map((s) => s.relayToLab()));
+        const quiet = results.every((r) => r.status === 'fulfilled' && r.value.entries === 0);
+        for (const r of results) {
+          if (r.status === 'rejected' && !instances[0]!.isCommitConflict(r.reason)) throw r.reason;
+        }
+        if (quiet) return;
+      }
+      throw new Error('the relay did not settle');
+    }
+
+    it('a lab order is awaiting the lab, then received once relayed, and both survive a restart', async () => {
+      const tenantId = newTenant();
+      const first = await boot(tenantId, true);
+      expect((await post(first.app, lab('ord-1'))).statusCode).toBe(201);
+      expect(await statusOf(first.app, 'ord-1')).toEqual({ tracked: true, stage: 'awaiting-lab' });
+
+      expect(await first.services.relayToLab()).toMatchObject({ ordered: 1, failures: [] });
+      expect(await statusOf(first.app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
+      await first.close();
+
+      // A brand-new instance: the lab's state and the cursor were stored, not remembered.
+      const second = await boot(tenantId);
+      expect(await statusOf(second.app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
+      expect(await second.services.relayToLab()).toMatchObject({ entries: 0, ordered: 0 });
+      expect(Object.keys(await labOrdersOf(tenantId))).toEqual(['ord-1']);
+    });
+
+    it('an imaging order is not followed, even after the relay has run', async () => {
+      const { app, services } = await boot(newTenant(), true);
+      await post(app, { orderId: 'img-1', detail: { orderType: 'imaging', modality: 'CT' } });
+      await services.relayToLab();
+      expect(await statusOf(app, 'img-1')).toEqual({ tracked: false });
+    });
+
+    it('two instances relaying at once deliver every order to the lab exactly once', async () => {
+      const tenantId = newTenant();
+      const a = await boot(tenantId, true);
+      const b = await boot(tenantId);
+      const ids = Array.from({ length: 10 }, (_, i) => `ord-${i}`);
+      for (const orderId of ids) expect((await post(a.app, lab(orderId))).statusCode).toBe(201);
+
+      await drain([a.services, b.services]);
+
+      expect(Object.keys(await labOrdersOf(tenantId)).sort()).toEqual([...ids].sort());
+      for (const orderId of ids) {
+        expect(await statusOf(a.app, orderId)).toEqual({ tracked: true, stage: 'received' });
+        expect(await statusOf(b.app, orderId)).toEqual({ tracked: true, stage: 'received' });
+      }
+    });
+
+    it('a crash between the lab commit and the cursor advance redelivers harmlessly', async () => {
+      const tenantId = newTenant();
+      const { app, services } = await boot(tenantId, true);
+      await post(app, lab('ord-1'));
+      await services.relayToLab();
+      const labVersionsBefore = await inTenant(`${tenantId}#lab`, async (c) => (await c.query('SELECT version FROM xhis_shell_commits')).rowCount);
+
+      // As if the process died after committing to the lab and before moving the cursor.
+      await inTenant(tenantId, (c) => c.query("UPDATE xhis_relay_cursors SET processed_through = 0 WHERE name = 'outpatient-to-lab'"));
+      const replay = await services.relayToLab();
+
+      expect(replay).toMatchObject({ ordered: 0, failures: [] });
+      expect(replay.entries).toBeGreaterThan(0);
+      expect(await inTenant(`${tenantId}#lab`, async (c) => (await c.query('SELECT version FROM xhis_shell_commits')).rowCount)).toBe(labVersionsBefore);
+      expect(await statusOf(app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
+    });
+
+    it("one tenant's delivered lab order never makes another tenant's order look received", async () => {
+      const a = await boot(newTenant(), true);
+      const b = await boot(newTenant(), true);
+      await post(a.app, lab('ord-1'));
+      await post(b.app, lab('ord-1'));
+      await a.services.relayToLab();
+
+      expect(await statusOf(a.app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
+      expect(await statusOf(b.app, 'ord-1')).toEqual({ tracked: true, stage: 'awaiting-lab' });
+    });
+
+    it('when the lab stream cannot be read the encounter is still served and the order is unknown', async () => {
+      const { app, services } = await boot(newTenant(), true);
+      await post(app, lab('ord-1'));
+      await services.relayToLab();
+      const broken: ApiServices = { ...services, readLab: () => Promise.reject(new Error('lab store down')) };
+      const brokenApp = buildApp({ services: broken, auth: { secret: SECRET }, clock: () => new Date(NOW * 1000) });
+      open.push(() => brokenApp.close());
+
+      expect(await statusOf(brokenApp, 'ord-1')).toEqual({ tracked: true, stage: 'unknown' });
+    });
   });
 });

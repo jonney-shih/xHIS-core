@@ -1,13 +1,8 @@
-import { createInMemoryShell, type Identity } from '@xhis/core';
-import type {
-  HumanActionAuditRecord,
-  OutpatientContext,
-  OutpatientEffect,
-  OutpatientInstruction,
-} from '@xhis/core/clinical';
+import type { Identity } from '@xhis/core';
+import type { OutpatientContext } from '@xhis/core/clinical';
 import { buildApp } from '../src/app.js';
 import { signToken } from '../src/auth/token.js';
-import { createInMemoryServices, type ApiServices } from '../src/services.js';
+import { createInMemoryOutpatientShell, createInMemoryServices, type ApiServices } from '../src/services.js';
 
 export const SECRET = 'test-secret-test-secret-test-secret-0123';
 export const NOW = 1_800_000_000;
@@ -26,12 +21,7 @@ export function bearer(actorId: string, exp = NOW + 3600): { authorization: stri
 }
 
 export function newShell() {
-  return createInMemoryShell<
-    OutpatientContext,
-    OutpatientInstruction,
-    OutpatientEffect,
-    HumanActionAuditRecord<OutpatientInstruction, OutpatientEffect>
-  >();
+  return createInMemoryOutpatientShell();
 }
 
 export async function makeApp(
@@ -45,7 +35,8 @@ export async function makeApp(
 ) {
   const shell = newShell();
   const services: ApiServices = {
-    ...createInMemoryServices(options.identities ?? [PHYSICIAN, PHARMACIST, NO_ROLES]),
+    // The same shell the app serves, so the lab relay reads what the app commits.
+    ...createInMemoryServices(options.identities ?? [PHYSICIAN, PHARMACIST, NO_ROLES], undefined, undefined, shell),
     openShell: () => shell,
     ...options.overrides,
   };

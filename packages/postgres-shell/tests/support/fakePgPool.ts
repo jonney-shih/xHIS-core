@@ -52,8 +52,10 @@ export interface FakePgPool {
   readonly auditRows: readonly AuditRow[];
   readonly queryLog: readonly QueryLogEntry[];
   /** Test switches. `failAuditInsert`: make every `INSERT INTO xhis_shell_audit` throw, as a real database would on a
-   * value it refuses to store -- to prove what happens to the rest of the transaction. */
-  readonly controls: { failAuditInsert: boolean };
+   * value it refuses to store -- to prove what happens to the rest of the transaction. `schemaState`: what the catalog
+   * check `ensureSchema` makes first finds -- `'missing'` (the default: nothing is set up), `'in-place'`, or `'no-rls'`
+   * (every table exists but row-level security is not forced on one of them). */
+  readonly controls: { failAuditInsert: boolean; schemaState: 'missing' | 'in-place' | 'no-rls' };
 }
 
 interface FakePgClient {
@@ -66,7 +68,10 @@ export function createFakePgPool(): FakePgPool {
   const auditRows: AuditRow[] = [];
   const queryLog: QueryLogEntry[] = [];
   let auditSeq = 0;
-  const controls = { failAuditInsert: false };
+  const controls: { failAuditInsert: boolean; schemaState: 'missing' | 'in-place' | 'no-rls' } = {
+    failAuditInsert: false,
+    schemaState: 'missing',
+  };
 
   function makeClient(): FakePgClient {
     let pendingCommits: CommitRow[] = [];
@@ -100,6 +105,21 @@ export function createFakePgPool(): FakePgPool {
           pendingCommits = [];
           pendingAudit = [];
           return { rows: [] };
+        }
+        if (sql.startsWith('SELECT pg_advisory_xact_lock(')) {
+          return { rows: [] };
+        }
+        if (sql.includes('FROM unnest($1::text[], $2::text[])')) {
+          const tables = params[0] as string[];
+          if (controls.schemaState === 'missing') return { rows: [] };
+          return {
+            rows: tables.map((_, i) => ({
+              table_ok: controls.schemaState === 'in-place' || i !== tables.length - 1,
+            })),
+          };
+        }
+        if (sql.startsWith('SELECT to_regclass($1)')) {
+          return { rows: [{ present: controls.schemaState !== 'missing' }] };
         }
         if (sql.startsWith("SELECT set_config(")) {
           return { rows: [{ set_config: params[0] }] };

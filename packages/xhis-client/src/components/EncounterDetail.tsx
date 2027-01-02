@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { ApiClient } from '../api/client.js';
 import { describeFailure } from '../failureMessages.js';
-import { describeOrder, formatTime } from '../format.js';
+import { describeFulfilment, describeOrder, formatTime } from '../format.js';
 import { useLoad } from '../useLoad.js';
 import { OrderForm } from './OrderForm.js';
 
@@ -50,10 +50,16 @@ export function EncounterDetail({ api, encounterId, onSessionEnded }: Props) {
               {state.value.orders.map((order) => (
                 <li key={order.orderId}>
                   {describeOrder(order.detail)}（<time dateTime={order.placedAt}>{formatTime(order.placedAt)}</time>）
+                  <span data-testid={`fulfilment-${order.orderId}`}>　{describeFulfilment(order.fulfilment)}</span>
                 </li>
               ))}
             </ul>
           )}
+
+          {/* After the list, not beside the heading: a status changes while the screen is open (received, then resulted) and is only as fresh as the last read. */}
+          <button type="button" onClick={reload}>
+            重新整理狀態
+          </button>
 
           {state.value.encounter.status === 'checked-in' ? (
             <>
