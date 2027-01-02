@@ -101,6 +101,9 @@ export function createFakePgPool(): FakePgPool {
           pendingAudit = [];
           return { rows: [] };
         }
+        if (sql.startsWith('SELECT pg_advisory_xact_lock(')) {
+          return { rows: [] };
+        }
         if (sql.startsWith("SELECT set_config(")) {
           return { rows: [{ set_config: params[0] }] };
         }

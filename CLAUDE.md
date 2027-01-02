@@ -163,7 +163,9 @@ The dependency direction is one-way and enforced in both directions:
   verifier, risk tiers, approval policy, types) and
   `actHuman`/`resolveActorForInstructions` are reachable only through
   this file, which is re-exports only. It exports no ID constructors and
-  no outbox relays yet: add one when a real caller needs it. A
+  exactly one outbox relay (`relayOutpatientEffectsToLabFrom`, the
+  CPOE-to-lab delivery a server must run); add another when a real caller
+  needs it, and list it in the surface test. A
   *clinical* consumer (today: only `xhis-api`) imports it;
   non-clinical siblings (`@xhis/xguard`, `@xhis/postgres-shell`,
   `@xhis/ldap-identity`) must not. `src/index.ts` must never re-export

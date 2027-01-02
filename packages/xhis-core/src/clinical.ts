@@ -17,9 +17,13 @@
  *
  * Also here: `actHuman` and `resolveActorForInstructions`, the write
  * path for a person directly issuing instructions (as opposed to
- * `act()`, which is the Plan -> Check -> Act path for a proposal). Not
- * exported yet: the `integration/` relays and adapters -- add them when
- * a real caller needs one, not before.
+ * `act()`, which is the Plan -> Check -> Act path for a proposal).
+ *
+ * Also one relay: `relayOutpatientEffectsToLabFrom`, the CPOE-to-lab
+ * delivery a database-backed server has to run for a lab order to reach
+ * the lab at all. The rest of the `integration/` relays and adapters are
+ * not exported yet -- add each when a real caller needs it, not before.
+ * No ID constructors either: a lab order's id is its CPOE order id.
  */
 
 // patient
@@ -117,3 +121,9 @@ export type {
   HumanActionOutcome,
 } from './human/humanActionAuditRecord.js';
 export { resolveActorForInstructions } from './agentic/identity/resolveActorForInstructions.js';
+
+// outpatient -> lab delivery (the one relay a server needs to run)
+export {
+  relayOutpatientEffectsToLabFrom,
+  type RelayOutpatientEffectsToLabResult,
+} from './integration/outboxRelayOutpatientToLab.js';

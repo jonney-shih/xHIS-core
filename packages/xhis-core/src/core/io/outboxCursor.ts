@@ -14,6 +14,18 @@ export interface OutboxCursor {
 }
 
 /**
+ * The same contract as `OutboxCursor`, for a cursor whose storage is
+ * asynchronous (a database row, say). A plain `OutboxCursor` is assignable
+ * to it, so `relayEffects` accepts either; the synchronous one stays as it
+ * is for the callers that read it inline (`verificationWorker`,
+ * `segmentArchival`), which have no reason to become `async`.
+ */
+export interface AsyncOutboxCursor {
+  read(): number | Promise<number>;
+  advance(processedThroughIndex: number): void | Promise<void>;
+}
+
+/**
  * A durable, file-backed cursor — the piece that makes an outbox relay
  * (see `integration/outboxRelay.ts`) survive a restart without either
  * losing track of what's left to do or silently re-skipping something.

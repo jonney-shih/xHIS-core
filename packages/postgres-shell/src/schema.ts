@@ -1,7 +1,8 @@
 import type { Pool } from 'pg';
 
 /**
- * The two tables `createPostgresShell` needs, plus the row-level-security
+ * The tables `createPostgresShell` needs (commits and audit), the
+ * relay-cursor table a cross-domain relay keeps its progress in, plus the row-level-security
  * policies that make `tenant_id` an actually-enforced boundary rather than
  * a column every query merely happens to remember to filter by.
  *
@@ -63,10 +64,20 @@ CREATE TABLE IF NOT EXISTS xhis_shell_audit (
 
 CREATE INDEX IF NOT EXISTS xhis_shell_audit_tenant_seq_idx ON xhis_shell_audit (tenant_id, seq);
 
+CREATE TABLE IF NOT EXISTS xhis_relay_cursors (
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  processed_through BIGINT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, name)
+);
+
 ALTER TABLE xhis_shell_commits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_commits FORCE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_audit ENABLE ROW LEVEL SECURITY;
 ALTER TABLE xhis_shell_audit FORCE ROW LEVEL SECURITY;
+ALTER TABLE xhis_relay_cursors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE xhis_relay_cursors FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS xhis_shell_commits_tenant_isolation ON xhis_shell_commits;
 CREATE POLICY xhis_shell_commits_tenant_isolation ON xhis_shell_commits
@@ -75,14 +86,42 @@ CREATE POLICY xhis_shell_commits_tenant_isolation ON xhis_shell_commits
 DROP POLICY IF EXISTS xhis_shell_audit_tenant_isolation ON xhis_shell_audit;
 CREATE POLICY xhis_shell_audit_tenant_isolation ON xhis_shell_audit
   USING (tenant_id = current_setting('app.tenant_id', true));
+
+DROP POLICY IF EXISTS xhis_relay_cursors_tenant_isolation ON xhis_relay_cursors;
+CREATE POLICY xhis_relay_cursors_tenant_isolation ON xhis_relay_cursors
+  USING (tenant_id = current_setting('app.tenant_id', true));
 `;
+
+/** The advisory-lock key that serializes schema creation ("XHIS" in ASCII). */
+export const SCHEMA_LOCK_KEY = '1481132371';
 
 /** Creates (or, on a later call, confirms) the schema `createPostgresShell`
  * needs. Call once per process startup, before constructing any shell
  * against this `pool` — not automatically inside `createPostgresShell`
  * itself, so that who owns schema migrations (this call, versus a
  * separately-run migration tool) is always the caller's explicit choice,
- * never implicit in constructing a shell. */
+ * never implicit in constructing a shell.
+ *
+ * Safe to run from several processes at once (two server instances
+ * starting together). Every statement is idempotent, but that alone is not
+ * enough: run concurrently, the `DROP POLICY` / `CREATE POLICY` /
+ * `ALTER TABLE` statements take locks in different orders and Postgres
+ * aborts one side with "deadlock detected". So the whole script runs in
+ * one transaction behind a transaction-scoped advisory lock: the second
+ * instance waits for the first to finish, then finds everything in place. */
 export async function ensureSchema(pool: Pool): Promise<void> {
-  await pool.query(POSTGRES_SHELL_SCHEMA_SQL);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [SCHEMA_LOCK_KEY]);
+    await client.query(POSTGRES_SHELL_SCHEMA_SQL);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {
+      // The connection may already be unusable; the original error matters more.
+    });
+    throw error;
+  } finally {
+    client.release();
+  }
 }
