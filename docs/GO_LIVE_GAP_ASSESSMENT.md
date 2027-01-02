@@ -40,6 +40,8 @@
 ## B. 药物流程（Drug / Medication）
 
 ### 现有模型
+（需要院方定义的部分，已整理成可以直接拿去问的题目：[`PHARMACY_QUESTIONS.md`](PHARMACY_QUESTIONS.md)。）
+
 两个指令：`PrescribeMedication`（只有 `prescriptionId`、`encounterId`、`medicationCode`、时间）和 `DispenseMedication`。状态只有 `prescribed → dispensed`。类型文件自己写明：处方集/交互检查、续开、分次发药"deliberately out of scope"。
 
 ### 完整药物流程与缺口
