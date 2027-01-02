@@ -1,3 +1,4 @@
+import { createInMemoryReadAudit, type ReadAuditSink } from './readAudit.js';
 import {
   createInMemoryIdentityProvider,
   createInMemoryShell,
@@ -83,6 +84,8 @@ export interface ApiServices {
   /** Which version of that policy this is; written to every audit record
    * it decides, so a past decision can be read against the rules then. */
   readonly outpatientApprovalPolicyVersion: string;
+  /** Where reads of patient data are recorded; see `readAudit.ts`. */
+  readonly readAudit: ReadAuditSink;
   /**
    * One idempotent pass delivering committed CPOE lab orders to the lab.
    * The server runs it on a timer (`relayLoop.ts`); it may also be called
@@ -155,6 +158,7 @@ export function createInMemoryServices(
     readLab: async () => (await labShell.readLatest()) ?? EMPTY_LAB_CONTEXT,
     outpatientApprovalPolicy: approvalPolicy?.policy ?? EXAMPLE_outpatientApprovalPolicy,
     outpatientApprovalPolicyVersion: approvalPolicy?.version ?? EXAMPLE_POLICY_VERSION,
+    readAudit: createInMemoryReadAudit(),
     isCommitConflict: () => false,
     close: () => Promise.resolve(),
   };

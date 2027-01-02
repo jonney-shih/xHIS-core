@@ -12,6 +12,7 @@
 export { createPostgresShell } from './postgresShell.js';
 export { ensureSchema, POSTGRES_SHELL_SCHEMA_SQL } from './schema.js';
 export { PostgresShellConflictError } from './conflictError.js';
+export type { ReadAuditEntry } from './readAudit.js';
 export {
   createPostgresRelayCursor,
   DEFAULT_EFFECT_READ_LIMIT,

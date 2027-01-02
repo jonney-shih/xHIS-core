@@ -37,22 +37,41 @@ describe('ensureSchema', () => {
     expect(queryLog.map((q) => q.text.trim())).toContain(POSTGRES_SHELL_SCHEMA_SQL.trim());
   });
 
-  it('checks for exactly the tables, policies and index the script creates', async () => {
+  it('checks for exactly the tables, policies, index and trigger the script creates', async () => {
     const { pool, queryLog, controls } = createFakePgPool();
     controls.schemaState = 'in-place';
     await ensureSchema(pool as unknown as Pool);
 
     const check = queryLog.find((q) => q.text.includes('FROM unnest('))!;
-    expect(check.params[0]).toEqual(['xhis_shell_commits', 'xhis_shell_audit', 'xhis_relay_cursors']);
+    expect(check.params[0]).toEqual(['xhis_shell_commits', 'xhis_shell_audit', 'xhis_relay_cursors', 'xhis_read_audit']);
     expect(check.params[1]).toEqual([
       'xhis_shell_commits_tenant_isolation',
       'xhis_shell_audit_tenant_isolation',
       'xhis_relay_cursors_tenant_isolation',
+      'xhis_read_audit_tenant_isolation',
     ]);
     for (const policy of check.params[1] as string[]) expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(policy);
     const index = queryLog.find((q) => q.text.startsWith('SELECT to_regclass($1)'))!;
     expect(index.params).toEqual(['xhis_shell_audit_tenant_seq_idx']);
     expect(POSTGRES_SHELL_SCHEMA_SQL).toContain('xhis_shell_audit_tenant_seq_idx');
+    const trigger = queryLog.find((q) => q.text.includes('FROM pg_trigger'))!;
+    expect(trigger.params).toEqual(['xhis_read_audit_no_rewrite']);
+    expect(POSTGRES_SHELL_SCHEMA_SQL).toContain('CREATE TRIGGER xhis_read_audit_no_rewrite');
+  });
+
+  it('runs the script when the read audit exists but has lost its append-only trigger', async () => {
+    const { pool, queryLog, controls } = createFakePgPool();
+    controls.schemaState = 'in-place'; // tables, policies and index are all present
+    const original = pool.connect.bind(pool);
+    pool.connect = async () => {
+      const client = await original();
+      const query = client.query.bind(client);
+      client.query = async (text: string, params?: readonly unknown[]) =>
+        text.includes('FROM pg_trigger') ? { rows: [{ present: false }] } : query(text, params);
+      return client;
+    };
+    await ensureSchema(pool as unknown as Pool);
+    expect(queryLog.map((q) => q.text.trim())).toContain(POSTGRES_SHELL_SCHEMA_SQL.trim());
   });
 
   it('rolls back, releases the connection and rethrows when the script fails', async () => {
@@ -94,17 +113,23 @@ describe('POSTGRES_SHELL_SCHEMA_SQL', () => {
   });
 
   it('enables and forces row-level security on every table, not just some of them', () => {
-    for (const table of ['xhis_shell_commits', 'xhis_shell_audit', 'xhis_relay_cursors']) {
+    for (const table of ['xhis_shell_commits', 'xhis_shell_audit', 'xhis_relay_cursors', 'xhis_read_audit']) {
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
     }
   });
 
   it('defines a tenant-isolation policy on every table, drop-first for idempotency', () => {
-    for (const table of ['xhis_shell_commits', 'xhis_shell_audit', 'xhis_relay_cursors']) {
+    for (const table of ['xhis_shell_commits', 'xhis_shell_audit', 'xhis_relay_cursors', 'xhis_read_audit']) {
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`DROP POLICY IF EXISTS ${table}_tenant_isolation ON ${table}`);
       expect(POSTGRES_SHELL_SCHEMA_SQL).toContain(`CREATE POLICY ${table}_tenant_isolation ON ${table}`);
     }
     expect(POSTGRES_SHELL_SCHEMA_SQL).toContain("current_setting('app.tenant_id', true)");
+  });
+
+  it('keeps the read audit append-only: a trigger refuses UPDATE and DELETE', () => {
+    expect(POSTGRES_SHELL_SCHEMA_SQL).toContain('CREATE TABLE IF NOT EXISTS xhis_read_audit');
+    expect(POSTGRES_SHELL_SCHEMA_SQL).toContain('DROP TRIGGER IF EXISTS xhis_read_audit_no_rewrite ON xhis_read_audit');
+    expect(POSTGRES_SHELL_SCHEMA_SQL).toMatch(/BEFORE UPDATE OR DELETE ON xhis_read_audit/);
   });
 });
