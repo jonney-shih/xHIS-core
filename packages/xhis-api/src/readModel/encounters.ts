@@ -53,7 +53,19 @@ export function listEncounters(context: OutpatientContext, query: EncounterQuery
   };
 }
 
-export function getEncounterDetail(context: OutpatientContext, id: string): EncounterDetail | undefined {
+/**
+ * `viewerId` is the authenticated actor. A finalized note is part of the
+ * legal record and is shown to anyone allowed to read; a DRAFT is not yet
+ * authoritative and is shown only to its author. The comparison is
+ * `authorStaffId === viewerId` (the staff id a note carries is the same
+ * identifier the identity provider knows the author by); if the two ever
+ * differ, drafts are hidden from everyone -- the safe way to be wrong.
+ */
+export function getEncounterDetail(
+  context: OutpatientContext,
+  id: string,
+  viewerId: string,
+): EncounterDetail | undefined {
   const encounter = context.encounters[id];
   if (!encounter) return undefined;
 
@@ -61,6 +73,7 @@ export function getEncounterDetail(context: OutpatientContext, id: string): Enco
     encounter,
     soapNotes: Object.values(context.soapNotes)
       .filter((note) => note.encounterId === id)
+      .filter((note) => note.status === 'finalized' || note.authorStaffId === viewerId)
       .sort((a, b) => (a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : 0)),
     orders: Object.values(context.cpoeOrders)
       .filter((order) => order.encounterId === id)

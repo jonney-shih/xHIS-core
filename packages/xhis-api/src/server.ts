@@ -122,6 +122,10 @@ async function main(): Promise<void> {
   const app = buildApp({
     services,
     auth: { secret: config.value.authSecret },
+    read: {
+      ...(config.value.readRoles !== undefined && { roles: config.value.readRoles }),
+      requestsPerMinute: config.value.readRequestsPerMinute,
+    },
     logger: { level: config.value.logLevel },
   });
 

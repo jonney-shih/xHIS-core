@@ -51,7 +51,8 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
     },
     async (request, reply) => {
       const context = (await services.openShell().readLatest()) ?? EMPTY_OUTPATIENT_CONTEXT;
-      const detail = getEncounterDetail(context, request.params.id);
+      const viewerId = request.actorId as string;
+      const detail = getEncounterDetail(context, request.params.id, viewerId);
       if (!detail) {
         return reply.status(404).send({ error: { code: 'not_found' } });
       }
