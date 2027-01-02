@@ -1,7 +1,7 @@
 # @xhis/client
 
 The physician's CPOE screens: sign in, pick a checked-in encounter, see its
-orders, place a lab or imaging order. React 19 + Vite + TypeScript. It talks to
+orders, place a lab, imaging or pharmacy order. React 19 + Vite + TypeScript. It talks to
 [`@xhis/api`](../xhis-api) over HTTP and to nothing else.
 
 See [`docs/CPOE_CLIENT_PLAN.md`](../../docs/CPOE_CLIENT_PLAN.md) (step 5) and
@@ -55,7 +55,7 @@ proxy that serves `dist/` and forwards `/api` same-origin.
 | `src/failureMessages.ts` | how each failure is worded, and which ones leave the outcome unknown |
 | `src/orderDraft.ts` | local pre-validation and the order id; no catalogue of codes or modalities (the server accepts any non-empty string) |
 | `src/useLoad.ts` | server state: no local setter; a re-read keeps the screen, a change of inputs drops it |
-| `src/components/` | token gate, encounter list, encounter detail, `OrderForm` (lab and imaging) |
+| `src/components/` | token gate, encounter list, encounter detail, `OrderForm` (lab, imaging and pharmacy) |
 | `tests/architecture/` | the boundary guard CI runs |
 
 ## Order status
@@ -70,6 +70,6 @@ Result text is not shown.
 
 ## Not here yet
 
-Styling, a pharmacy form (blocked on the pharmacy department defining a prescription), a SOAP note screen, imaging and pharmacy order status (lab orders show theirs), showing results, real SSO,
+Styling, a prescription with more than a medication code (quantity, dose, route, frequency, duration, allergy and interaction checks: the pharmacy department defines it, the server and core do not have it, and the pharmacy form says so), a SOAP note screen, imaging and pharmacy order status (lab orders show theirs), showing results, real SSO,
 i18n (strings are inline Traditional Chinese), React lint rules, a production
 server for the built bundle.

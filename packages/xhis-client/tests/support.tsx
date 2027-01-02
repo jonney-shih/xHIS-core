@@ -13,6 +13,10 @@ export function imagingOrder(orderId: string, modality = 'CT', encounterId = 'e1
   return { orderId, encounterId, detail: { orderType: 'imaging', modality }, placedAt: '2026-07-20T09:00:00.000Z' };
 }
 
+export function pharmacyOrder(orderId: string, medicationCode = 'AMOX500', encounterId = 'e1'): Order {
+  return { orderId, encounterId, detail: { orderType: 'pharmacy', medicationCode }, placedAt: '2026-07-20T09:00:00.000Z' };
+}
+
 export const ok = <T,>(value: T): ApiResult<T> => ({ ok: true, value });
 export const bad = <T = never,>(failure: Extract<ApiResult<T>, { ok: false }>['failure']): ApiResult<T> => ({ ok: false, failure });
 

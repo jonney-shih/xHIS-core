@@ -14,7 +14,11 @@ import type { PlaceOrderRequest } from './api/types.js';
  */
 export const MAX_CODE_LENGTH = 128;
 
-export type OrderKind = 'lab' | 'imaging';
+/* A pharmacy order carries a `medicationCode` and nothing else: no quantity, dose, route, frequency or duration. That is what the
+ * server accepts today, and what a prescription should contain is for the pharmacy department to define
+ * (`docs/GO_LIVE_GAP_ASSESSMENT.md`), so this form has no such fields rather than inventing them. */
+
+export type OrderKind = 'lab' | 'imaging' | 'pharmacy';
 
 export type DraftCheck =
   | { readonly ok: true; readonly request: PlaceOrderRequest }
@@ -24,13 +28,18 @@ export function checkOrderDraft(draft: { readonly kind: OrderKind; readonly orde
   const code = draft.code.trim();
   if (code === '') return { ok: false, problem: 'code-empty' };
   if (code.length > MAX_CODE_LENGTH) return { ok: false, problem: 'code-too-long' };
-  return {
-    ok: true,
-    request: {
-      orderId: draft.orderId,
-      detail: draft.kind === 'lab' ? { orderType: 'lab', testCode: code } : { orderType: 'imaging', modality: code },
-    },
-  };
+  return { ok: true, request: { orderId: draft.orderId, detail: detailFor(draft.kind, code) } };
+}
+
+function detailFor(kind: OrderKind, code: string): PlaceOrderRequest['detail'] {
+  switch (kind) {
+    case 'lab':
+      return { orderType: 'lab', testCode: code };
+    case 'imaging':
+      return { orderType: 'imaging', modality: code };
+    case 'pharmacy':
+      return { orderType: 'pharmacy', medicationCode: code };
+  }
 }
 
 /**
