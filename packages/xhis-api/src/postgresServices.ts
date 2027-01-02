@@ -1,11 +1,16 @@
 import {
   type HumanActionAuditRecord,
+  type LabContext,
+  type LabEffect,
+  type LabInstruction,
   type OutpatientContext,
   type OutpatientEffect,
   type OutpatientInstruction,
 } from '@xhis/core/clinical';
 import { createPostgresShellHandle, isPostgresShellConflict } from '@xhis/postgres-shell';
 import type { LoadedApprovalPolicy } from './approvalPolicy.js';
+import { DEFAULT_EFFECT_READ_LIMIT } from '@xhis/postgres-shell';
+import { EMPTY_LAB_CONTEXT, runLabRelayPass } from './labRelay.js';
 import type { ApiServices, IdentitySource } from './services.js';
 
 /**
@@ -26,9 +31,22 @@ export async function createPostgresServices(options: {
   const handle = createPostgresShellHandle({ connectionString: options.connectionString, tenantId: options.tenantId });
   await handle.ensureSchema();
 
+  // The lab's state is its own stream, fed only by the relay below.
+  const labShell = () => handle.createStreamShell<LabContext, LabInstruction, LabEffect>('lab');
+  const relayCursor = handle.relayCursor('outpatient-to-lab');
+
   return {
     identityProvider: options.identity.provider,
     identityReady: options.identity.ready,
+    relayToLab: () =>
+      runLabRelayPass({
+        readEffectsAfter: (fromIndex) => handle.readEffectsAfter<OutpatientEffect>(fromIndex),
+        batchSize: DEFAULT_EFFECT_READ_LIMIT,
+        cursor: relayCursor,
+        // A fresh shell per pass, for the same reason as `openShell`.
+        labShell: labShell(),
+      }),
+    readLab: async () => (await labShell().readLatest()) ?? EMPTY_LAB_CONTEXT,
     // A new shell per call, on purpose: see `ApiServices.openShell`.
     openShell: () =>
       handle.createShell<

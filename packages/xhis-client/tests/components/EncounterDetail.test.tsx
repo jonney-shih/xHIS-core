@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest';
 import type { PlaceOrderSuccess } from '../../src/api/types.js';
 import { EncounterDetail } from '../../src/components/EncounterDetail.js';
-import { bad, COMPLETED, deferred, detailOf, ENCOUNTER, fakeApi, imagingOrder, labOrder, ok } from '../support.js';
+import { bad, COMPLETED, deferred, detailOf, ENCOUNTER, fakeApi, imagingOrder, labOrder, ok, pharmacyOrder, viewOf } from '../support.js';
 
 describe('EncounterDetail', () => {
   it('lists the orders the server holds', async () => {
@@ -45,13 +45,42 @@ describe('EncounterDetail', () => {
     expect(screen.getByText('尚無醫令。')).toBeTruthy();
   });
 
-  describe('lab and imaging forms share the screen', () => {
-    it('offers both for a checked-in encounter', async () => {
+  describe('lab, imaging and pharmacy forms share the screen', () => {
+    it('offers all three for a checked-in encounter', async () => {
       const api = fakeApi({ getEncounter: vi.fn(async () => ok(detailOf(ENCOUNTER))) });
       render(<EncounterDetail api={api} encounterId="e1" onSessionEnded={vi.fn()} />);
 
       expect(await screen.findByRole('form', { name: '開立檢驗醫令' })).toBeTruthy();
       expect(screen.getByRole('form', { name: '開立影像醫令' })).toBeTruthy();
+      expect(screen.getByRole('form', { name: '開立藥物醫令' })).toBeTruthy();
+    });
+
+    it('placing a pharmacy order leaves half-typed lab and imaging drafts untouched, and says it is not followed', async () => {
+      const getEncounter = vi
+        .fn()
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [])))
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(pharmacyOrder('rx-1', 'AMOX500'), { tracked: false })])));
+      const placeOrder = vi.fn(async () => ok<PlaceOrderSuccess>({ outcome: 'placed', order: pharmacyOrder('rx-1', 'AMOX500') }));
+      render(<EncounterDetail api={fakeApi({ getEncounter, placeOrder })} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+      await screen.findByText('尚無醫令。');
+      const lab = screen.getByLabelText('檢驗代碼') as HTMLInputElement;
+      const imaging = screen.getByLabelText('檢查種類（modality）') as HTMLInputElement;
+      fireEvent.change(lab, { target: { value: 'HALF-LAB' } });
+      fireEvent.change(imaging, { target: { value: 'HALF-CT' } });
+
+      fireEvent.change(screen.getByLabelText('藥品代碼'), { target: { value: 'AMOX500' } });
+      fireEvent.submit(screen.getByRole('form', { name: '開立藥物醫令' }));
+      await waitFor(() => expect(getEncounter).toHaveBeenCalledTimes(2));
+
+      expect(await screen.findByTestId('fulfilment-rx-1')).toBeTruthy();
+      expect(screen.getByTestId('fulfilment-rx-1').textContent).toContain('此類醫令尚未追蹤狀態');
+      expect(screen.getByLabelText('檢驗代碼')).toBe(lab);
+      expect(lab.value).toBe('HALF-LAB');
+      expect(screen.getByLabelText('檢查種類（modality）')).toBe(imaging);
+      expect(imaging.value).toBe('HALF-CT');
+      // The confirmation is in the pharmacy form only.
+      expect(screen.getAllByRole('status')).toHaveLength(1);
     });
 
     it('placing an imaging order lists it from the server and leaves a half-typed lab order untouched', async () => {
@@ -82,7 +111,7 @@ describe('EncounterDetail', () => {
       expect(screen.getAllByRole('status')).toHaveLength(1);
     });
 
-    it('the lab form and the imaging form each keep their own order id', async () => {
+    it('the lab, imaging and pharmacy forms each keep their own order id', async () => {
       const getEncounter = vi.fn(async () => ok(detailOf(ENCOUNTER, [])));
       const placeOrder = vi.fn(async (_id: string, request: { orderId: string }) =>
         bad<PlaceOrderSuccess>({ kind: 'network' }) as ReturnType<typeof bad>,
@@ -92,12 +121,14 @@ describe('EncounterDetail', () => {
       await screen.findByText('尚無醫令。');
       fireEvent.change(screen.getByLabelText('檢驗代碼'), { target: { value: 'CBC' } });
       fireEvent.change(screen.getByLabelText('檢查種類（modality）'), { target: { value: 'CT' } });
+      fireEvent.change(screen.getByLabelText('藥品代碼'), { target: { value: 'AMOX500' } });
       fireEvent.submit(screen.getByRole('form', { name: '開立檢驗醫令' }));
       fireEvent.submit(screen.getByRole('form', { name: '開立影像醫令' }));
-      await waitFor(() => expect(placeOrder).toHaveBeenCalledTimes(2));
+      fireEvent.submit(screen.getByRole('form', { name: '開立藥物醫令' }));
+      await waitFor(() => expect(placeOrder).toHaveBeenCalledTimes(3));
 
       const ids = placeOrder.mock.calls.map((call) => call[1].orderId);
-      expect(new Set(ids).size).toBe(2);
+      expect(new Set(ids).size).toBe(3);
     });
   });
 
@@ -108,6 +139,7 @@ describe('EncounterDetail', () => {
     expect(await screen.findByText('這筆就診已完成，無法再開立醫令。')).toBeTruthy();
     expect(screen.queryByRole('form', { name: '開立檢驗醫令' })).toBeNull();
     expect(screen.queryByRole('form', { name: '開立影像醫令' })).toBeNull();
+    expect(screen.queryByRole('form', { name: '開立藥物醫令' })).toBeNull();
   });
 
   it('shows a load failure and offers no form', async () => {
@@ -220,5 +252,63 @@ describe('EncounterDetail', () => {
 
     expect(screen.queryByText(/OLD-PATIENT/)).toBeNull();
     expect(screen.getByText(/NEW-PATIENT/)).toBeTruthy();
+  });
+
+  describe('where an order stands', () => {
+    const load = (orders: ReturnType<typeof viewOf>[]) =>
+      fakeApi({ getEncounter: vi.fn(async () => ok(detailOf(ENCOUNTER, orders))) });
+    const render_ = (api: ReturnType<typeof fakeApi>) => render(<EncounterDetail api={api} encounterId="e1" onSessionEnded={vi.fn()} />);
+
+    it('shows each order with the status the server gave it', async () => {
+      render_(
+        load([
+          viewOf(labOrder('o1', 'CBC'), { tracked: true, stage: 'awaiting-lab' }),
+          viewOf(labOrder('o2', 'K'), { tracked: true, stage: 'received' }),
+          viewOf(labOrder('o3', 'CRP'), { tracked: true, stage: 'resulted', resultedAt: '2026-07-20T10:00:00.000Z', amended: true }),
+          viewOf(imagingOrder('o4', 'CT'), { tracked: false }),
+        ]),
+      );
+
+      expect((await screen.findByTestId('fulfilment-o1')).textContent).toContain('已下單，檢驗科尚未收到');
+      expect(screen.getByTestId('fulfilment-o2').textContent).toContain('檢驗科已收到，尚無報告');
+      expect(screen.getByTestId('fulfilment-o3').textContent).toContain('已出報告');
+      expect(screen.getByTestId('fulfilment-o3').textContent).toContain('報告曾更正');
+      expect(screen.getByTestId('fulfilment-o4').textContent).toContain('此類醫令尚未追蹤狀態');
+    });
+
+    it('an order whose status the server could not read says unknown, not waiting', async () => {
+      render_(load([viewOf(labOrder('o1'), { tracked: true, stage: 'unknown' })]));
+      const text = (await screen.findByTestId('fulfilment-o1')).textContent ?? '';
+      expect(text).toContain('狀態未知');
+      expect(text).not.toContain('尚未收到');
+    });
+
+    it('re-reads on demand and shows the newer status, because a status changes while the screen is open', async () => {
+      const getEncounter = vi
+        .fn()
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, stage: 'awaiting-lab' })])))
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, stage: 'received' })])));
+      render_(fakeApi({ getEncounter }));
+
+      expect((await screen.findByTestId('fulfilment-o1')).textContent).toContain('尚未收到');
+      fireEvent.click(screen.getByRole('button', { name: '重新整理狀態' }));
+
+      await waitFor(() => expect(screen.getByTestId('fulfilment-o1').textContent).toContain('檢驗科已收到'));
+      expect(getEncounter).toHaveBeenCalledTimes(2);
+    });
+
+    it('a failed re-read keeps the last status on screen but says it may be out of date', async () => {
+      const getEncounter = vi
+        .fn()
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, stage: 'received' })])))
+        .mockResolvedValueOnce(bad({ kind: 'network' }));
+      render_(fakeApi({ getEncounter }));
+
+      await screen.findByTestId('fulfilment-o1');
+      fireEvent.click(screen.getByRole('button', { name: '重新整理狀態' }));
+
+      expect((await screen.findByRole('alert')).textContent).toContain('可能不是最新的');
+      expect(screen.getByTestId('fulfilment-o1').textContent).toContain('檢驗科已收到');
+    });
   });
 });

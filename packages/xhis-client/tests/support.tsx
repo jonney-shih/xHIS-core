@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 import type { ApiClient } from '../src/api/client.js';
-import type { ApiResult, Encounter, EncounterDetail, Order } from '../src/api/types.js';
+import type { ApiResult, Encounter, EncounterDetail, Fulfilment, Order, OrderView } from '../src/api/types.js';
 
 export const ENCOUNTER: Encounter = { encounterId: 'e1', patientId: 'p1', status: 'checked-in', checkedInAt: '2026-07-20T08:00:00.000Z' };
 export const COMPLETED: Encounter = { ...ENCOUNTER, encounterId: 'e2', status: 'completed', completedAt: '2026-07-20T10:00:00.000Z' };
@@ -11,6 +11,10 @@ export function labOrder(orderId: string, testCode = 'CBC', encounterId = 'e1'):
 
 export function imagingOrder(orderId: string, modality = 'CT', encounterId = 'e1'): Order {
   return { orderId, encounterId, detail: { orderType: 'imaging', modality }, placedAt: '2026-07-20T09:00:00.000Z' };
+}
+
+export function pharmacyOrder(orderId: string, medicationCode = 'AMOX500', encounterId = 'e1'): Order {
+  return { orderId, encounterId, detail: { orderType: 'pharmacy', medicationCode }, placedAt: '2026-07-20T09:00:00.000Z' };
 }
 
 export const ok = <T,>(value: T): ApiResult<T> => ({ ok: true, value });
@@ -28,8 +32,13 @@ export function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
   };
 }
 
-export function detailOf(encounter: Encounter, orders: Order[] = []): EncounterDetail {
-  return { encounter, orders };
+/** An order as the encounter read returns it. Not followed unless a test says otherwise. */
+export function viewOf(order: Order, fulfilment: Fulfilment = { tracked: false }): OrderView {
+  return { ...order, fulfilment };
+}
+
+export function detailOf(encounter: Encounter, orders: (Order | OrderView)[] = []): EncounterDetail {
+  return { encounter, orders: orders.map((order) => ('fulfilment' in order ? order : viewOf(order))) };
 }
 
 /** A promise settled by hand, to hold a request "in flight" while the test looks at the screen. */

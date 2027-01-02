@@ -1,5 +1,5 @@
 import type { CommittedBatch } from './commitLog.js';
-import type { OutboxCursor } from './outboxCursor.js';
+import type { AsyncOutboxCursor } from './outboxCursor.js';
 
 export interface RelayResult<TTargetCtx, TOutcome> {
   readonly context: TTargetCtx;
@@ -34,6 +34,14 @@ export interface EffectCommitter<TTargetCtx, TTargetEffect> {
   commit(context: TTargetCtx, effects: readonly TTargetEffect[]): void | Promise<void>;
   readLatest(): TTargetCtx | undefined | Promise<TTargetCtx | undefined>;
 }
+
+/**
+ * What the relay needs of a source commit: its effects. The source's full
+ * context snapshot is carried by `CommittedBatch` but never read here, so
+ * a reader backed by a database can leave it out instead of loading a
+ * whole-state snapshot per commit. A `CommittedBatch` is assignable.
+ */
+export type SourceCommit<TSourceCtx, TSourceEffect> = Pick<CommittedBatch<TSourceCtx, TSourceEffect>, 'effects'>;
 
 /**
  * The domain-agnostic outbox relay, extracted once a second real
@@ -93,8 +101,10 @@ export interface EffectCommitter<TTargetCtx, TTargetEffect> {
  * concurrently either.
  */
 export async function relayEffects<TSourceCtx, TSourceEffect, TTargetCtx, TOutcome, TTargetEffect>(
-  readNewCommits: (fromIndex: number) => readonly CommittedBatch<TSourceCtx, TSourceEffect>[],
-  cursor: OutboxCursor,
+  readNewCommits: (
+    fromIndex: number,
+  ) => readonly SourceCommit<TSourceCtx, TSourceEffect>[] | Promise<readonly SourceCommit<TSourceCtx, TSourceEffect>[]>,
+  cursor: AsyncOutboxCursor,
   targetCommitter: EffectCommitter<TTargetCtx, TTargetEffect>,
   targetContext: TTargetCtx,
   react: (
@@ -102,8 +112,8 @@ export async function relayEffects<TSourceCtx, TSourceEffect, TTargetCtx, TOutco
     sourceEffects: readonly TSourceEffect[],
   ) => ReactionResult<TTargetCtx, TOutcome, TTargetEffect>,
 ): Promise<RelayResult<TTargetCtx, TOutcome>> {
-  const startIndex = cursor.read();
-  const newCommits = readNewCommits(startIndex);
+  const startIndex = await cursor.read();
+  const newCommits = await readNewCommits(startIndex);
 
   let context = targetContext;
   const outcomes: TOutcome[] = [];
@@ -122,7 +132,7 @@ export async function relayEffects<TSourceCtx, TSourceEffect, TTargetCtx, TOutco
     }
 
     processedThroughIndex = startIndex + offset + 1;
-    cursor.advance(processedThroughIndex);
+    await cursor.advance(processedThroughIndex);
   }
 
   return { context, outcomes, processedThroughIndex };
