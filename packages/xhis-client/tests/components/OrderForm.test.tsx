@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Order, PlaceOrderRequest, PlaceOrderSuccess } from '../../src/api/types.js';
 import { OrderForm } from '../../src/components/OrderForm.js';
 import type { OrderKind } from '../../src/orderDraft.js';
-import { bad, deferred, fakeApi, imagingOrder, labOrder, ok } from '../support.js';
+import { bad, deferred, fakeApi, imagingOrder, labOrder, ok, pharmacyOrder } from '../support.js';
 
 interface Case {
   readonly kind: OrderKind;
@@ -36,6 +36,16 @@ const CASES: readonly Case[] = [
     detail: (code) => ({ orderType: 'imaging', modality: code }),
     order: imagingOrder,
     shown: (code) => `影像　${code}`,
+  },
+  {
+    kind: 'pharmacy',
+    heading: '開立藥物醫令',
+    label: '藥品代碼',
+    emptyMessage: '請輸入藥品代碼。',
+    code: 'AMOX500',
+    detail: (code) => ({ orderType: 'pharmacy', medicationCode: code }),
+    order: pharmacyOrder,
+    shown: (code) => `藥物　${code}`,
   },
 ];
 
@@ -189,5 +199,36 @@ describe.each(CASES)('OrderForm ($kind)', (c) => {
     fireEvent.submit(form());
 
     await waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('what each form says it does not do', () => {
+  function renderKind(kind: OrderKind) {
+    render(
+      <OrderForm kind={kind} api={fakeApi()} encounterId="e1" onConfirmed={vi.fn()} onSessionEnded={vi.fn()} makeOrderId={() => 'ord-1'} />,
+    );
+  }
+
+  it('the pharmacy form states that it records only a code, checks nothing and is not sent to the pharmacy', () => {
+    renderKind('pharmacy');
+    const notice = screen.getByText(/這張醫令只記錄藥品代碼/);
+    const text = notice.textContent ?? '';
+    expect(text).toContain('沒有數量、劑量、途徑、頻率與療程');
+    expect(text).toContain('不會檢查過敏或藥物交互作用');
+    expect(text).toContain('不會傳送給藥局');
+  });
+
+  it('the notice is tied to the field, so a screen reader reads it with the field', () => {
+    renderKind('pharmacy');
+    const input = screen.getByLabelText('藥品代碼');
+    const id = input.getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id as string)?.textContent).toContain('這張醫令只記錄藥品代碼');
+  });
+
+  it.each(['lab', 'imaging'] as const)('the %s form carries no such notice', (kind) => {
+    renderKind(kind);
+    expect(screen.queryByText(/這張醫令只記錄/)).toBeNull();
+    expect(screen.getByLabelText(kind === 'lab' ? '檢驗代碼' : '檢查種類（modality）').getAttribute('aria-describedby')).toBeNull();
   });
 });

@@ -7,7 +7,17 @@ import { checkOrderDraft, newOrderId, type OrderKind } from '../orderDraft.js';
 
 /** The words for each kind of order. Wording only: what the server accepts is the server's business. */
 export const ORDER_FORMS: Readonly<
-  Record<OrderKind, { readonly heading: string; readonly codeLabel: string; readonly empty: string; readonly tooLong: string }>
+  Record<
+    OrderKind,
+    {
+      readonly heading: string;
+      readonly codeLabel: string;
+      readonly empty: string;
+      readonly tooLong: string;
+      /** What this kind of order does NOT do today, shown with the form so no one assumes it does. */
+      readonly notice?: string;
+    }
+  >
 > = {
   lab: { heading: '開立檢驗醫令', codeLabel: '檢驗代碼', empty: '請輸入檢驗代碼。', tooLong: '檢驗代碼太長（最多 128 個字元）。' },
   imaging: {
@@ -15,6 +25,14 @@ export const ORDER_FORMS: Readonly<
     codeLabel: '檢查種類（modality）',
     empty: '請輸入檢查種類。',
     tooLong: '檢查種類太長（最多 128 個字元）。',
+  },
+  pharmacy: {
+    heading: '開立藥物醫令',
+    codeLabel: '藥品代碼',
+    empty: '請輸入藥品代碼。',
+    tooLong: '藥品代碼太長（最多 128 個字元）。',
+    // Facts about the system as built, not advice: a physician must not be left to assume the rest is handled.
+    notice: '這張醫令只記錄藥品代碼：沒有數量、劑量、途徑、頻率與療程；系統不會檢查過敏或藥物交互作用；目前也不會傳送給藥局。',
   },
 };
 
@@ -36,7 +54,7 @@ type Phase =
   | { readonly kind: 'failed'; readonly view: FailureView };
 
 /**
- * Compose and submit one order of a given kind (lab or imaging). Both kinds
+ * Compose and submit one order of a given kind (lab, imaging or pharmacy). All kinds
  * share every rule below; only the field and its wording differ.
  *
  * What this form promises:
@@ -58,6 +76,7 @@ type Phase =
 export function OrderForm({ kind, api, encounterId, onConfirmed, onSessionEnded, makeOrderId = newOrderId }: Props) {
   const words = ORDER_FORMS[kind];
   const headingId = useId();
+  const noticeId = useId();
   const [code, setCode] = useState('');
   const [orderId, setOrderId] = useState(() => makeOrderId());
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -109,9 +128,11 @@ export function OrderForm({ kind, api, encounterId, onConfirmed, onSessionEnded,
           value={code}
           maxLength={256}
           autoComplete="off"
+          aria-describedby={words.notice === undefined ? undefined : noticeId}
           onChange={(event) => setCode(event.target.value)}
         />
       </label>
+      {words.notice !== undefined && <p id={noticeId}>{words.notice}</p>}
       <button type="submit" disabled={submitting}>
         {submitting ? '送出中…' : '送出醫令'}
       </button>

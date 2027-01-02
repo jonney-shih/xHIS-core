@@ -1,6 +1,6 @@
 # Plan: server API + first physician-facing CPOE screen
 
-Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, step 5 (`xhis-client` skeleton + lab-order screen) done, step 6 half done (imaging order form done; pharmacy form and SOAP screen not started), step 7 not started.** Written from a read of the code on
+Status: **proposal; build step 1 (clinical export seam, Decision 1b) done, steps 2 (`xhis-api` skeleton) and 3 (read endpoints, with a stub auth) done, step 4 (`POST /encounters/:id/orders`) done and verified against the in-memory shell only, step 5 (`xhis-client` skeleton + lab-order screen) done, step 6 mostly done (imaging and pharmacy order forms done, the pharmacy one deliberately minimal; SOAP screen not started), step 7 not started.** Written from a read of the code on
 `master` (post-#58), not from running a prototype. It extends
 [`HYBRID_ARCHITECTURE_ALIGNMENT.md`](HYBRID_ARCHITECTURE_ALIGNMENT.md),
 whose conclusion was "no client code exists yet; here are the seams to
@@ -178,8 +178,8 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
    only in the API client, no browser storage, no raw HTML). Verified once
    in a real Chromium against a real `@xhis/api` (seeded in-memory shell)
    including a dropped response followed by a retry: the server held exactly
-   one order per code. **Not done:** styling / a design system, imaging and
-   pharmacy forms (step 6), the order's status after relay (since done for lab: step 7), real SSO (the
+   one order per code. **Not done:** styling / a design system,
+   the order's status after relay (since done for lab: step 7), real SSO (the
    token is pasted), serving the built bundle in production (a reverse
    proxy must serve `dist/` and forward `/api` same-origin), traditional-
    Chinese strings only (`zh-TW`, an assumption; they are inline, not yet
@@ -201,11 +201,20 @@ Mapping of `actHuman` outcomes to HTTP: `committed` → 201,
      modalities, which is the radiology department's catalogue to define
      (`GO_LIVE_GAP_ASSESSMENT.md` A7). Verified in a real Chromium against a
      real `@xhis/api`, including a dropped response and a retry.
-   - **Pharmacy: not started, on purpose.** A prescription is only a
-     `medicationCode` today -- no dose, route, frequency or duration, no
-     allergy or interaction check (`GO_LIVE_GAP_ASSESSMENT.md`). A form now
-     would fix an incomplete order in place; the pharmacy department has to
-     define the prescription first.
+   - **Pharmacy: done, and deliberately minimal.** A prescription is only a
+     `medicationCode` today -- no quantity, dose, route, frequency or
+     duration, no allergy or interaction check, and the API delivers nothing
+     to a pharmacy (only lab orders are relayed), so the order is recorded on
+     the encounter and goes no further (`GO_LIVE_GAP_ASSESSMENT.md`). The form
+     adds no fields the server does not take -- what a prescription contains
+     is the pharmacy department's to define -- and instead says, beside the
+     field and before anything is sent, exactly what the order does not carry
+     or do (`ORDER_FORMS.pharmacy.notice`). That sentence is a statement about
+     the system as built: when a pharmacy relay or any of those fields land,
+     it must change in the same commit. Verified in a real Chromium against a
+     real `@xhis/api`, including a dropped response followed by a retry (same
+     order id, "already placed", one order on the server). Imaging has the
+     same "recorded but not delivered" gap; its form does not say so yet.
    - **SOAP note screen: not started.**
 7. AI-proposal approval screen using the existing `UiRenderOutcome`.
 

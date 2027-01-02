@@ -63,7 +63,7 @@ export function EncounterDetail({ api, encounterId, onSessionEnded }: Props) {
 
           {state.value.encounter.status === 'checked-in' ? (
             <>
-              {(['lab', 'imaging'] as const).map((kind) => (
+              {(['lab', 'imaging', 'pharmacy'] as const).map((kind) => (
                 <OrderForm
                   key={`${encounterId}:${kind}`}
                   kind={kind}
