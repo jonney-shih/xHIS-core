@@ -25,6 +25,8 @@ export const ORDER_FORMS: Readonly<
     codeLabel: '檢查種類（modality）',
     empty: '請輸入檢查種類。',
     tooLong: '檢查種類太長（最多 128 個字元）。',
+    // Facts about the system as built, not advice: a physician must not be left to assume the rest is handled.
+    notice: '這張醫令只記錄檢查種類：沒有檢查部位、側別、臨床適應症與緊急程度；目前也不會傳送給放射科，系統不會追蹤它的檢查或報告進度。',
   },
   pharmacy: {
     heading: '開立藥物醫令',

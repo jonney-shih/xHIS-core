@@ -226,9 +226,20 @@ describe('what each form says it does not do', () => {
     expect(document.getElementById(id as string)?.textContent).toContain('這張醫令只記錄藥品代碼');
   });
 
-  it.each(['lab', 'imaging'] as const)('the %s form carries no such notice', (kind) => {
-    renderKind(kind);
+  it('the imaging form states that it records only a modality, and is not sent to radiology or followed', () => {
+    renderKind('imaging');
+    const text = screen.getByText(/這張醫令只記錄檢查種類/).textContent ?? '';
+    expect(text).toContain('沒有檢查部位、側別、臨床適應症與緊急程度');
+    expect(text).toContain('不會傳送給放射科');
+    expect(text).toContain('不會追蹤');
+    const id = screen.getByLabelText('檢查種類（modality）').getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id as string)?.textContent).toContain('這張醫令只記錄檢查種類');
+  });
+
+  it('the lab form carries no such notice: its order is delivered and followed', () => {
+    renderKind('lab');
     expect(screen.queryByText(/這張醫令只記錄/)).toBeNull();
-    expect(screen.getByLabelText(kind === 'lab' ? '檢驗代碼' : '檢查種類（modality）').getAttribute('aria-describedby')).toBeNull();
+    expect(screen.getByLabelText('檢驗代碼').getAttribute('aria-describedby')).toBeNull();
   });
 });
