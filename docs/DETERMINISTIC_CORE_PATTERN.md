@@ -3925,8 +3925,12 @@ lives only here.
   skipped, not passing, and should be read that way.
 - **What this does not yet do.** No migration tooling beyond
   `ensureSchema` (idempotent `CREATE TABLE IF NOT EXISTS` plus a
-  drop-and-recreate for the two policies, safe to call on every
-  process startup, but not a real migration history). No connection
+  drop-and-recreate for the policies; safe to call on every process
+  startup, including while other instances are serving traffic -- when
+  everything is already in place it runs no DDL, because even a no-op
+  `ALTER TABLE` takes a table lock that can deadlock a commit; so an
+  existing policy or index is not refreshed on restart. Not a real
+  migration history). No connection
   retry/backoff policy — a transient network failure surfaces as a
   rejected `Promise` with no special handling, the same as any other
   shell failure. No per-hospital `pg.Pool` sizing guidance. None of

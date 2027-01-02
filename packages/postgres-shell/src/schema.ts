@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 /**
  * The tables `createPostgresShell` needs (commits and audit), the
@@ -95,26 +95,78 @@ CREATE POLICY xhis_relay_cursors_tenant_isolation ON xhis_relay_cursors
 /** The advisory-lock key that serializes schema creation ("XHIS" in ASCII). */
 export const SCHEMA_LOCK_KEY = '1481132371';
 
+/** Each table with the row-level-security policy that must be on it. */
+const EXPECTED_TABLES: ReadonlyArray<{ table: string; policy: string }> = [
+  { table: 'xhis_shell_commits', policy: 'xhis_shell_commits_tenant_isolation' },
+  { table: 'xhis_shell_audit', policy: 'xhis_shell_audit_tenant_isolation' },
+  { table: 'xhis_relay_cursors', policy: 'xhis_relay_cursors_tenant_isolation' },
+];
+const EXPECTED_INDEX = 'xhis_shell_audit_tenant_seq_idx';
+
+/** Whether everything `POSTGRES_SHELL_SCHEMA_SQL` creates is already there:
+ * all three tables, row-level security enabled *and forced* on each, each
+ * table's isolation policy, and the audit index.
+ *
+ * It reads only the system catalogs. That matters: `to_regclass` does not
+ * lock the table it resolves, and `pg_class` / `pg_policy` are plain
+ * catalog reads, so checking never waits on, or blocks, a running instance's
+ * transactions. The script itself cannot make that promise -- even when
+ * every statement is a no-op, `CREATE INDEX IF NOT EXISTS` takes a share
+ * lock on the audit table and `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`
+ * an exclusive one on each table, before noticing nothing needs doing. */
+export async function schemaIsInPlace(client: PoolClient): Promise<boolean> {
+  const { rows } = await client.query<{ table_ok: boolean }>(
+    `SELECT (c.relrowsecurity AND c.relforcerowsecurity
+             AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = t.policy)) AS table_ok
+       FROM unnest($1::text[], $2::text[]) AS t(tbl, policy)
+       JOIN pg_class c ON c.oid = to_regclass(t.tbl)`,
+    [EXPECTED_TABLES.map((e) => e.table), EXPECTED_TABLES.map((e) => e.policy)],
+  );
+  if (rows.length !== EXPECTED_TABLES.length || rows.some((r) => !r.table_ok)) return false;
+  const index = await client.query<{ present: boolean }>(
+    'SELECT to_regclass($1) IS NOT NULL AS present',
+    [EXPECTED_INDEX],
+  );
+  return index.rows[0]?.present === true;
+}
+
 /** Creates (or, on a later call, confirms) the schema `createPostgresShell`
  * needs. Call once per process startup, before constructing any shell
- * against this `pool` — not automatically inside `createPostgresShell`
+ * against this `pool` -- not automatically inside `createPostgresShell`
  * itself, so that who owns schema migrations (this call, versus a
  * separately-run migration tool) is always the caller's explicit choice,
  * never implicit in constructing a shell.
  *
- * Safe to run from several processes at once (two server instances
- * starting together). Every statement is idempotent, but that alone is not
- * enough: run concurrently, the `DROP POLICY` / `CREATE POLICY` /
- * `ALTER TABLE` statements take locks in different orders and Postgres
- * aborts one side with "deadlock detected". So the whole script runs in
- * one transaction behind a transaction-scoped advisory lock: the second
- * instance waits for the first to finish, then finds everything in place. */
+ * Safe to run from several processes at once, and -- the part that matters
+ * in production -- safe to run while other instances are already serving
+ * traffic. Two hazards, two defences:
+ *
+ * - Two instances creating the schema together: the `DROP POLICY` /
+ *   `CREATE POLICY` / `ALTER TABLE` statements take locks in different
+ *   orders and Postgres aborts one side with "deadlock detected". So the
+ *   script runs in one transaction behind a transaction-scoped advisory
+ *   lock: the second instance waits for the first, then finds everything in
+ *   place.
+ * - An instance starting against a database that is already set up, while
+ *   the others commit orders: a commit writes the commits table and then
+ *   the audit table, while the script locks audit (the index) and then
+ *   commits (the `ALTER TABLE`) -- opposite orders, so a deadlock would
+ *   abort either the starting instance or a physician's order. The advisory
+ *   lock cannot help; the live transactions never take it. So when
+ *   `schemaIsInPlace` says nothing is missing, the script is not run at all.
+ *
+ * Consequence of the second defence: a policy or index that already exists
+ * is no longer re-created on every start, so changing one of their
+ * definitions needs an explicit migration, not just a redeploy. Nothing
+ * here changes them today. */
 export async function ensureSchema(pool: Pool): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [SCHEMA_LOCK_KEY]);
-    await client.query(POSTGRES_SHELL_SCHEMA_SQL);
+    if (!(await schemaIsInPlace(client))) {
+      await client.query(POSTGRES_SHELL_SCHEMA_SQL);
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {

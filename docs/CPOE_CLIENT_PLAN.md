@@ -237,6 +237,13 @@ domain itself doesn't model them yet), and any visual design system.
    possible `@xhis/core`'s relay and cursor accept asynchronous readers, the
    clinical entry point exports `relayOutpatientEffectsToLabFrom`, and
    `ensureSchema` now runs behind an advisory lock (two instances starting
-   together used to deadlock on the DDL; found by these tests). **Not done:**
+   together used to deadlock on the DDL; found by these tests) and, when the
+   tables, forced row-level security, policies and index are all already
+   there, runs no DDL at all: even a no-op `ALTER TABLE` / `CREATE INDEX`
+   takes a table lock, and an instance starting while others committed orders
+   deadlocked one side (60 starts under load: 25 failed starts and 59 failed
+   writes; CI caught the same race once). A policy or index that already
+   exists is therefore no longer re-created on every start; changing one needs
+   an explicit migration. **Not done:**
    imaging and pharmacy delivery and status, result text, a lag metric or
    readiness signal for a stuck relay, dead-lettering of a refused order.
