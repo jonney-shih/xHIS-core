@@ -16,10 +16,12 @@ declare module 'fastify' {
  * resolve, or one with no roles at all, gets `403 forbidden` -- a token
  * is not, by itself, a licence to read clinical data.
  *
- * Deliberately coarse: it does not decide which role may read which
- * resource. That need-to-know policy is undecided (see
- * `docs/GO_LIVE_GAP_ASSESSMENT.md`), and write endpoints get their real
- * role checks from `resolveActorForInstructions`, not from here.
+ * Only "is this a known actor". Which role may READ is decided one layer
+ * up by `requireReadRole` (`auth/readAccess.ts`, physician-only by
+ * default); write endpoints get their real role checks from
+ * `resolveActorForInstructions`, not from here. Need-to-know beyond role
+ * (e.g. only one's own patients) is still undecided -- see
+ * `docs/GO_LIVE_GAP_ASSESSMENT.md`.
  */
 export function requireKnownCaller(services: ApiServices, now: () => number) {
   return async function gate(request: FastifyRequest, reply: FastifyReply): Promise<void> {

@@ -108,10 +108,10 @@ describe('xhis-api with directory-backed identities', () => {
     await t.app.close();
   });
 
-  it('a mapped role the approval policy does not authorize may read but not order', async () => {
+  it('a mapped role the approval policy does not list may neither read nor order', async () => {
     const t = await setup([VIEWER]);
     await t.start();
-    expect((await t.app.inject({ method: 'GET', url: '/encounters', headers: bearer('viewer-ho') })).statusCode).toBe(200);
+    expect((await t.app.inject({ method: 'GET', url: '/encounters', headers: bearer('viewer-ho') })).statusCode).toBe(403);
     const order = await t.app.inject({ method: 'POST', url: '/encounters/e1/orders', headers: bearer('viewer-ho'), payload: labOrder });
     expect(order.statusCode).toBe(403);
     expect(order.json()).toEqual({ error: { code: 'forbidden' } });
@@ -138,7 +138,7 @@ describe('xhis-api with directory-backed identities', () => {
 
     await vi.advanceTimersByTimeAsync(1);
     expect((await order('ord-c')).statusCode).toBe(403); // refreshed: now only a viewer
-    expect((await t.app.inject({ method: 'GET', url: '/encounters', headers: bearer('dr-lin') })).statusCode).toBe(200);
+    expect((await t.app.inject({ method: 'GET', url: '/encounters', headers: bearer('dr-lin') })).statusCode).toBe(403); // ...and a viewer may not read either
 
     t.identity.stop();
     await t.app.close();

@@ -47,13 +47,19 @@ describe('listEncounters', () => {
 
 describe('getEncounterDetail', () => {
   it('returns only that encounter\'s notes and orders, oldest first', () => {
-    const detail = getEncounterDetail(ctx, 'e1')!;
+    const detail = getEncounterDetail(ctx, 'e1', 's1')!;
     expect(detail.encounter.encounterId).toBe('e1');
     expect(detail.soapNotes.map((n) => n.noteId)).toEqual(['n1', 'n2']);
     expect(detail.orders.map((o) => o.orderId)).toEqual(['o1']);
   });
 
+  it('shows a draft note only to its author; a finalized note to any viewer', () => {
+    expect(getEncounterDetail(ctx, 'e1', 's1')!.soapNotes.map((n) => n.noteId)).toEqual(['n1', 'n2']);
+    // Someone else sees the finalized note n2 but not the author's draft n1.
+    expect(getEncounterDetail(ctx, 'e1', 's2')!.soapNotes.map((n) => n.noteId)).toEqual(['n2']);
+  });
+
   it('is undefined for an unknown encounter', () => {
-    expect(getEncounterDetail(ctx, 'nope')).toBeUndefined();
+    expect(getEncounterDetail(ctx, 'nope', 's1')).toBeUndefined();
   });
 });
