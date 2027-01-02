@@ -10,6 +10,10 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.typecheck.json",
     "test": "vitest run"
   },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

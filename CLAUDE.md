@@ -35,8 +35,10 @@ translates requests into instructions, and hands them to
 `actHuman()`/`act()`. It is the only package allowed to import
 `@xhis/core/clinical`, and it must not import a database driver or a directory
 (LDAP) client library — persistence and roles come through
-`@xhis/postgres-shell` and `@xhis/ldap-identity`, composed only in
-`server.ts` — see [`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
+`@xhis/postgres-shell` and `@xhis/ldap-identity`, which only its three
+composition modules (`server.ts`, `postgresServices.ts`, `ldapIdentity.ts`)
+may import — never a route handler, read model or auth code (CI-checked) —
+see [`docs/CPOE_CLIENT_PLAN.md`](docs/CPOE_CLIENT_PLAN.md).
 
 `packages/xhis-client` (`@xhis/client`) is the first **client-side**
 package: the physician's CPOE screens (React + Vite). It talks to
