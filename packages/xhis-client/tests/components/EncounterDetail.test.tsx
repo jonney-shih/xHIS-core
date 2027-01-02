@@ -59,7 +59,7 @@ describe('EncounterDetail', () => {
       const getEncounter = vi
         .fn()
         .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [])))
-        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(pharmacyOrder('rx-1', 'AMOX500'), { tracked: false })])));
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(pharmacyOrder('rx-1', 'AMOX500'), { tracked: true, department: 'pharmacy', stage: 'awaiting' })])));
       const placeOrder = vi.fn(async () => ok<PlaceOrderSuccess>({ outcome: 'placed', order: pharmacyOrder('rx-1', 'AMOX500') }));
       render(<EncounterDetail api={fakeApi({ getEncounter, placeOrder })} encounterId="e1" onSessionEnded={vi.fn()} />);
 
@@ -74,7 +74,7 @@ describe('EncounterDetail', () => {
       await waitFor(() => expect(getEncounter).toHaveBeenCalledTimes(2));
 
       expect(await screen.findByTestId('fulfilment-rx-1')).toBeTruthy();
-      expect(screen.getByTestId('fulfilment-rx-1').textContent).toContain('此類醫令尚未追蹤狀態');
+      expect(screen.getByTestId('fulfilment-rx-1').textContent).toContain('已開立，藥局尚未收到');
       expect(screen.getByLabelText('檢驗代碼')).toBe(lab);
       expect(lab.value).toBe('HALF-LAB');
       expect(screen.getByLabelText('檢查種類（modality）')).toBe(imaging);
@@ -262,9 +262,9 @@ describe('EncounterDetail', () => {
     it('shows each order with the status the server gave it', async () => {
       render_(
         load([
-          viewOf(labOrder('o1', 'CBC'), { tracked: true, stage: 'awaiting-lab' }),
-          viewOf(labOrder('o2', 'K'), { tracked: true, stage: 'received' }),
-          viewOf(labOrder('o3', 'CRP'), { tracked: true, stage: 'resulted', resultedAt: '2026-07-20T10:00:00.000Z', amended: true }),
+          viewOf(labOrder('o1', 'CBC'), { tracked: true, department: 'lab', stage: 'awaiting' }),
+          viewOf(labOrder('o2', 'K'), { tracked: true, department: 'lab', stage: 'received' }),
+          viewOf(labOrder('o3', 'CRP'), { tracked: true, department: 'lab', stage: 'completed', completedAt: '2026-07-20T10:00:00.000Z', amended: true }),
           viewOf(imagingOrder('o4', 'CT'), { tracked: false }),
         ]),
       );
@@ -276,8 +276,41 @@ describe('EncounterDetail', () => {
       expect(screen.getByTestId('fulfilment-o4').textContent).toContain('此類醫令尚未追蹤狀態');
     });
 
+    it('follows an imaging order and a pharmacy order as well, each in its own words', async () => {
+      render_(
+        load([
+          viewOf(imagingOrder('i1', 'CT'), { tracked: true, department: 'imaging', stage: 'awaiting' }),
+          viewOf(imagingOrder('i2', 'MR'), { tracked: true, department: 'imaging', stage: 'performed' }),
+          viewOf(imagingOrder('i3', 'US'), { tracked: true, department: 'imaging', stage: 'completed', amended: true }),
+          viewOf(pharmacyOrder('p1', 'AMOX500'), { tracked: true, department: 'pharmacy', stage: 'received' }),
+          viewOf(pharmacyOrder('p2', 'PARA500'), { tracked: true, department: 'pharmacy', stage: 'completed' }),
+        ]),
+      );
+
+      expect((await screen.findByTestId('fulfilment-i1')).textContent).toContain('已下單，放射科尚未收到');
+      expect(screen.getByTestId('fulfilment-i2').textContent).toContain('已完成檢查，尚無報告');
+      expect(screen.getByTestId('fulfilment-i3').textContent).toContain('報告曾更正');
+      expect(screen.getByTestId('fulfilment-p1').textContent).toContain('藥局已收到，尚未調劑');
+      expect(screen.getByTestId('fulfilment-p2').textContent).toContain('已調劑');
+    });
+
+    it('says, beside the list, that "received" does not mean anyone has seen the order -- only when something reads received', async () => {
+      const { unmount } = render_(load([viewOf(labOrder('o1'), { tracked: true, department: 'lab', stage: 'received' })]));
+      expect((await screen.findByTestId('received-note')).textContent).toContain('不代表有人已經看到或處理');
+      unmount();
+
+      render_(
+        load([
+          viewOf(labOrder('o1'), { tracked: true, department: 'lab', stage: 'awaiting' }),
+          viewOf(pharmacyOrder('p1'), { tracked: true, department: 'pharmacy', stage: 'unknown' }),
+        ]),
+      );
+      await screen.findByTestId('fulfilment-o1');
+      expect(screen.queryByTestId('received-note')).toBeNull();
+    });
+
     it('an order whose status the server could not read says unknown, not waiting', async () => {
-      render_(load([viewOf(labOrder('o1'), { tracked: true, stage: 'unknown' })]));
+      render_(load([viewOf(labOrder('o1'), { tracked: true, department: 'lab', stage: 'unknown' })]));
       const text = (await screen.findByTestId('fulfilment-o1')).textContent ?? '';
       expect(text).toContain('狀態未知');
       expect(text).not.toContain('尚未收到');
@@ -286,8 +319,8 @@ describe('EncounterDetail', () => {
     it('re-reads on demand and shows the newer status, because a status changes while the screen is open', async () => {
       const getEncounter = vi
         .fn()
-        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, stage: 'awaiting-lab' })])))
-        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, stage: 'received' })])));
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, department: 'lab', stage: 'awaiting' })])))
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, department: 'lab', stage: 'received' })])));
       render_(fakeApi({ getEncounter }));
 
       expect((await screen.findByTestId('fulfilment-o1')).textContent).toContain('尚未收到');
@@ -300,7 +333,7 @@ describe('EncounterDetail', () => {
     it('a failed re-read keeps the last status on screen but says it may be out of date', async () => {
       const getEncounter = vi
         .fn()
-        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, stage: 'received' })])))
+        .mockResolvedValueOnce(ok(detailOf(ENCOUNTER, [viewOf(labOrder('o1'), { tracked: true, department: 'lab', stage: 'received' })])))
         .mockResolvedValueOnce(bad({ kind: 'network' }));
       render_(fakeApi({ getEncounter }));
 

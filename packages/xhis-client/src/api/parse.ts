@@ -1,4 +1,4 @@
-import type { Encounter, EncounterDetail, EncounterPage, Fulfilment, LabStage, Order, OrderDetail, OrderView, PlaceOrderSuccess, Whoami } from './types.js';
+import type { Encounter, EncounterDetail, EncounterPage, Department, Fulfilment, Order, OrderDetail, OrderView, PlaceOrderSuccess, Stage, Whoami } from './types.js';
 
 /**
  * Response validation. A JSON body is `unknown` until one of these says
@@ -75,35 +75,45 @@ export function parseOrder(value: unknown): Order | undefined {
   return { orderId, encounterId, detail, placedAt };
 }
 
-const LAB_STAGES: readonly LabStage[] = ['awaiting-lab', 'received', 'resulted', 'cancelled', 'unknown'];
+/** What each department can be in; a stage outside its department's list is not believed. */
+const STAGES: Readonly<Record<Department, readonly Stage[]>> = {
+  lab: ['awaiting', 'received', 'completed', 'cancelled', 'unknown'],
+  imaging: ['awaiting', 'received', 'performed', 'completed', 'cancelled', 'unknown'],
+  pharmacy: ['awaiting', 'received', 'completed', 'unknown'],
+};
 
 /**
  * Never fails and never guesses upward. A missing, malformed or unfamiliar
- * status (an older server, a newer stage this client does not know) becomes
- * "unknown", the one answer that cannot send a physician the wrong way:
- * not "awaiting" (which invites reordering a test that was delivered) and
- * not "received" (which invites waiting for one that was not).
+ * status (an older server, a newer stage this client does not know, a stage
+ * that department cannot have, a status that names another department)
+ * becomes "unknown", the one answer that cannot send a physician the wrong
+ * way: not "awaiting" (which invites reordering something that was
+ * delivered) and not "received" (which invites waiting for something that
+ * was not). The department is the order's own, which the client already
+ * knows from what was ordered.
  */
-export function parseFulfilment(value: unknown): Fulfilment {
-  const unknown: Fulfilment = { tracked: true, stage: 'unknown' };
+export function parseFulfilment(value: unknown, department: Department): Fulfilment {
+  const unknown: Fulfilment = { tracked: true, department, stage: 'unknown' };
   if (!isRecord(value)) return unknown;
   if (value['tracked'] === false) return { tracked: false };
   if (value['tracked'] !== true) return unknown;
-  const stage = LAB_STAGES.find((candidate) => candidate === value['stage']);
+  if (value['department'] !== department) return unknown;
+  const stage = STAGES[department].find((candidate) => candidate === value['stage']);
   if (stage === undefined) return unknown;
-  const resultedAt = nonEmptyStr(value['resultedAt']);
+  const completedAt = stage === 'completed' ? nonEmptyStr(value['completedAt']) : undefined;
   return {
     tracked: true,
+    department,
     stage,
-    ...(resultedAt !== undefined && { resultedAt }),
-    ...(value['amended'] === true && { amended: true }),
+    ...(completedAt !== undefined && { completedAt }),
+    ...(stage === 'completed' && department !== 'pharmacy' && value['amended'] === true && { amended: true }),
   };
 }
 
 export function parseOrderView(value: unknown): OrderView | undefined {
   const order = parseOrder(value);
   if (order === undefined || !isRecord(value)) return undefined;
-  return { ...order, fulfilment: parseFulfilment(value['fulfilment']) };
+  return { ...order, fulfilment: parseFulfilment(value['fulfilment'], order.detail.orderType) };
 }
 
 function parseAll<T>(values: unknown, parseOne: (v: unknown) => T | undefined): T[] | undefined {

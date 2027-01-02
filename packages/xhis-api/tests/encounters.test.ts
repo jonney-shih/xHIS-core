@@ -148,47 +148,104 @@ describe('order status after an order is placed', () => {
     const { app, services } = await makeApp({ context: seed });
     expect((await place(app, 'lab-1', { orderType: 'lab', testCode: 'CBC' })).statusCode).toBe(201);
 
-    expect(await statusOf(app, 'lab-1')).toEqual({ tracked: true, stage: 'awaiting-lab' });
+    expect(await statusOf(app, 'lab-1')).toEqual({ tracked: true, department: 'lab', stage: 'awaiting' });
 
     expect(await services.relayToLab()).toMatchObject({ ordered: 1 });
-    expect(await statusOf(app, 'lab-1')).toEqual({ tracked: true, stage: 'received' });
+    expect(await statusOf(app, 'lab-1')).toEqual({ tracked: true, department: 'lab', stage: 'received' });
 
     // Delivered once: another pass finds nothing to do and the status is unchanged.
     expect(await services.relayToLab()).toMatchObject({ entries: 0, ordered: 0 });
-    expect(await statusOf(app, 'lab-1')).toEqual({ tracked: true, stage: 'received' });
+    expect(await statusOf(app, 'lab-1')).toEqual({ tracked: true, department: 'lab', stage: 'received' });
     await app.close();
   });
 
-  it('imaging and pharmacy orders say they are not followed, instead of pretending', async () => {
+  it('an imaging order is awaiting imaging until its own relay has delivered it, then received', async () => {
     const { app, services } = await makeApp({ context: seed });
+    expect((await place(app, 'img-1', { orderType: 'imaging', modality: 'CT' })).statusCode).toBe(201);
+
+    expect(await statusOf(app, 'img-1')).toEqual({ tracked: true, department: 'imaging', stage: 'awaiting' });
+
+    // The lab's relay does not deliver an imaging order.
+    await services.relayToLab();
+    expect(await statusOf(app, 'img-1')).toEqual({ tracked: true, department: 'imaging', stage: 'awaiting' });
+
+    expect(await services.relayToImaging()).toMatchObject({ ordered: 1 });
+    expect(await statusOf(app, 'img-1')).toEqual({ tracked: true, department: 'imaging', stage: 'received' });
+    expect(await services.relayToImaging()).toMatchObject({ entries: 0, ordered: 0 });
+    await app.close();
+  });
+
+  it('a pharmacy order is awaiting the pharmacy until its own relay has delivered it, then received (not dispensed)', async () => {
+    const { app, services } = await makeApp({ context: seed });
+    expect((await place(app, 'rx-1', { orderType: 'pharmacy', medicationCode: 'AMOX500' })).statusCode).toBe(201);
+
+    expect(await statusOf(app, 'rx-1')).toEqual({ tracked: true, department: 'pharmacy', stage: 'awaiting' });
+
+    await services.relayToLab();
+    await services.relayToImaging();
+    expect(await statusOf(app, 'rx-1')).toEqual({ tracked: true, department: 'pharmacy', stage: 'awaiting' });
+
+    expect(await services.relayToPharmacy()).toMatchObject({ ordered: 1 });
+    expect(await statusOf(app, 'rx-1')).toEqual({ tracked: true, department: 'pharmacy', stage: 'received' });
+    await app.close();
+  });
+
+  it('each department is told of its own orders only, and each order reaches exactly one', async () => {
+    const { app, services } = await makeApp({ context: seed });
+    await place(app, 'lab-1', { orderType: 'lab', testCode: 'CBC' });
+    await place(app, 'img-1', { orderType: 'imaging', modality: 'CT' });
+    await place(app, 'rx-1', { orderType: 'pharmacy', medicationCode: 'AMOX500' });
+
+    expect((await services.relayToLab()).ordered).toBe(1);
+    expect((await services.relayToImaging()).ordered).toBe(1);
+    expect((await services.relayToPharmacy()).ordered).toBe(1);
+
+    expect(Object.keys((await services.readLab()).orders)).toEqual(['lab-1']);
+    expect(Object.keys((await services.readImaging()).studies)).toEqual(['img-1']);
+    expect(Object.keys((await services.readPharmacy()).prescriptions)).toEqual(['rx-1']);
+    await app.close();
+  });
+
+  it.each([
+    ['lab', 'readLab'],
+    ['imaging', 'readImaging'],
+    ['pharmacy', 'readPharmacy'],
+  ] as const)(
+    'when %s cannot be read the encounter is still served and only its orders are unknown, not awaiting',
+    async (department, reader) => {
+      const { app, services } = await makeApp({
+        context: seed,
+        overrides: { [reader]: () => Promise.reject(new Error('store down')) },
+      });
+      await place(app, 'lab-1', { orderType: 'lab', testCode: 'CBC' });
+      await place(app, 'img-1', { orderType: 'imaging', modality: 'CT' });
+      await place(app, 'rx-1', { orderType: 'pharmacy', medicationCode: 'AMOX500' });
+      await services.relayToLab();
+      await services.relayToImaging();
+      await services.relayToPharmacy();
+
+      const ids = { lab: 'lab-1', imaging: 'img-1', pharmacy: 'rx-1' } as const;
+      expect(await statusOf(app, ids[department])).toEqual({ tracked: true, department, stage: 'unknown' });
+      for (const other of (['lab', 'imaging', 'pharmacy'] as const).filter((d) => d !== department)) {
+        expect(await statusOf(app, ids[other])).toEqual({ tracked: true, department: other, stage: 'received' });
+      }
+      await app.close();
+    },
+  );
+
+  it('the status carries no result or report text and no patient details beyond what the order already held', async () => {
+    const { app, services } = await makeApp({ context: seed });
+    await place(app, 'lab-1', { orderType: 'lab', testCode: 'CBC' });
     await place(app, 'img-1', { orderType: 'imaging', modality: 'CT' });
     await place(app, 'rx-1', { orderType: 'pharmacy', medicationCode: 'AMOX500' });
     await services.relayToLab();
+    await services.relayToImaging();
+    await services.relayToPharmacy();
 
-    expect(await statusOf(app, 'img-1')).toEqual({ tracked: false });
-    expect(await statusOf(app, 'rx-1')).toEqual({ tracked: false });
-    await app.close();
-  });
-
-  it('when the lab cannot be read the encounter is still served and its lab orders are unknown, not awaiting', async () => {
-    const { app, services } = await makeApp({
-      context: seed,
-      overrides: { readLab: () => Promise.reject(new Error('lab store down')) },
-    });
-    await place(app, 'lab-1', { orderType: 'lab', testCode: 'CBC' });
-    await services.relayToLab();
-
-    expect(await statusOf(app, 'lab-1')).toEqual({ tracked: true, stage: 'unknown' });
-    await app.close();
-  });
-
-  it('the status carries no result text and no patient details beyond what the order already held', async () => {
-    const { app, services } = await makeApp({ context: seed });
-    await place(app, 'lab-1', { orderType: 'lab', testCode: 'CBC' });
-    await services.relayToLab();
-
-    const fulfilment = await statusOf(app, 'lab-1');
-    expect(Object.keys(fulfilment as object).sort()).toEqual(['stage', 'tracked']);
+    for (const id of ['lab-1', 'img-1', 'rx-1']) {
+      const fulfilment = await statusOf(app, id);
+      expect(Object.keys(fulfilment as object).sort()).toEqual(['department', 'stage', 'tracked']);
+    }
     await app.close();
   });
 });

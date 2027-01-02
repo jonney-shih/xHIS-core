@@ -25,7 +25,7 @@ this to a network or put real patient data behind it.**
 | `XHIS_LDAP_ALLOW_INSECURE` | unset | `true` only for a local test directory: allows `ldap://`, whose bind password crosses the network unencrypted. |
 | `XHIS_POSTGRES_URL` | none (in-memory shell) | Connection string for `@xhis/postgres-shell`. Setting it requires `XHIS_API_TENANT_ID` **and the LDAP block** (roles from the directory); development identities are refused with it, and there is no switch to allow them. Never logged or echoed in errors. |
 | `XHIS_API_TENANT_ID` | none | 1-128 chars; the tenant every row is scoped to. Required with `XHIS_POSTGRES_URL`. |
-| `XHIS_API_RELAY_INTERVAL_SECONDS` | `5` | 0-3600. Pause between passes that deliver committed lab orders to the lab. `0` turns the delivery off (every lab order then stays "awaiting the lab" and a warning is printed at start). |
+| `XHIS_API_RELAY_INTERVAL_SECONDS` | `5` | 0-3600. Pause between passes of each department's relay (lab, imaging, pharmacy), which deliver committed orders into that department's record. `0` turns the delivery off (every order then stays "awaiting" and a warning is printed at start). |
 | `XHIS_API_READ_ROLES` | `physician` only | Comma-separated roles allowed to READ clinical data (`GET /encounters...`). Set it explicitly to say who may read; an empty entry or duplicate stops startup. Writes are unaffected: they are decided per instruction by the approval policy. |
 | `XHIS_API_READ_RATE_LIMIT` | `120` | Reads per actor per minute (1-100000); `429` with `Retry-After` beyond it. Per process, fixed window: it bounds one stolen token, it is not a global quota. |
 | `XHIS_API_APPROVAL_POLICY_FILE` | none (built-in `EXAMPLE` policy, with a warning) | Path of the institution-approved approval policy (JSON). **Required with `XHIS_POSTGRES_URL`.** A malformed or unreadable file stops startup. See [`docs/APPROVAL_POLICY.md`](../../docs/APPROVAL_POLICY.md). |
@@ -129,55 +129,65 @@ refresh fails and the previous snapshot is kept; a partial list is never used.
 
 ## Order status after placing
 
-A physician who has placed a lab order needs to know whether the lab has it.
-The lab is a separate domain with its own state, fed from the committed CPOE
-orders by a relay (`relayOutpatientEffectsToLabFrom`, the one relay
-`@xhis/core/clinical` exports). This service runs that relay on a timer
-(`XHIS_API_RELAY_INTERVAL_SECONDS`), never two passes at once, and
-`GET /encounters/:id` reports, per order:
+A physician who has placed an order needs to know whether the department that
+fills it has it. The lab, imaging and the pharmacy are each a separate domain
+with their own state, fed from the committed CPOE orders by their own relay
+(`relayOutpatientEffectsToLabFrom`, `...ToImagingFrom` and `...ToPharmacyFrom`,
+the three relays `@xhis/core/clinical` exports). This service runs the three
+relays on timers (`XHIS_API_RELAY_INTERVAL_SECONDS`, one loop per department so
+a slow or failing one does not hold up the others), never two passes of one
+department at once, and `GET /encounters/:id` reports, per order:
 
 | `fulfilment` | meaning |
 | --- | --- |
-| `{ tracked: true, stage: "awaiting-lab" }` | saved, and the lab has not been given it yet (normal for the first few seconds) |
-| `{ tracked: true, stage: "received" }` | the lab holds the order; no result yet |
-| `{ tracked: true, stage: "resulted", resultedAt, amended }` | a result exists; `amended` is true if it was corrected after first being reported |
-| `{ tracked: true, stage: "cancelled" }` | the lab order was cancelled |
-| `{ tracked: true, stage: "unknown" }` | the lab's state could not be read right now; the encounter is still served. **Never** reported as "awaiting": that would invite reordering a test that was in fact delivered |
-| `{ tracked: false }` | imaging and pharmacy orders are not followed yet |
+| `{ tracked: true, department, stage: "awaiting" }` | saved, and the department has not been given it yet (normal for the first few seconds) |
+| `{ tracked: true, department, stage: "received" }` | the department's record holds the order; nothing has happened to it. **This is not "someone has seen it"**: no department has a screen yet |
+| `{ tracked: true, department: "imaging", stage: "performed" }` | imaging only: the study was done, no report yet |
+| `{ tracked: true, department, stage: "completed", completedAt, amended }` | a result was reported (lab, imaging; `amended` is true if it was corrected after first being reported) or the medication was dispensed (pharmacy; no `amended`) |
+| `{ tracked: true, department, stage: "cancelled" }` | lab and imaging only; a prescription cannot be cancelled today |
+| `{ tracked: true, department, stage: "unknown" }` | that department's state could not be read right now; the encounter is still served and the other departments' orders are answered from their own state. **Never** reported as "awaiting": that would invite reordering something that was in fact delivered |
+| `{ tracked: false }` | an order type nothing follows (none today) |
 
-No result text is in the answer: showing results is a separate decision (who
-may see whose results is undecided, `docs/GO_LIVE_GAP_ASSESSMENT.md` A5).
+No result or report text is in the answer: showing results is a separate
+decision (who may see whose results is undecided,
+`docs/GO_LIVE_GAP_ASSESSMENT.md` A5).
 
-How it is stored. On Postgres the lab's state is a second stream of the same
-tenant (`<tenant>#lab`, its own version sequence and row-level-security key),
-and the relay's position is a row in `xhis_relay_cursors`, so both survive a
-restart. In memory they are plain variables. A pass reads at most 500 commits
-per batch and at most 20 batches per tick.
+How it is stored. On Postgres each department's state is a stream of the same
+tenant (`<tenant>#lab`, `<tenant>#imaging`, `<tenant>#pharmacy`, each with its
+own version sequence and row-level-security key), and each relay's position is
+a row in `xhis_relay_cursors` (`outpatient-to-lab`, `-imaging`, `-pharmacy`),
+so all of it survives a restart. In memory they are plain variables. A pass
+reads at most 500 commits per batch and at most 20 batches per tick.
 
-Safe to run on several instances at once and to repeat after a crash: the lab
-refuses a second order with the same id (counted as already ordered, not a
-failure), the cursor only ever moves forward, and an instance that loses a
-race on the lab's version abandons the pass and retries on the next tick.
-This is checked against a real Postgres (`tests/postgres.integration.test.ts`:
-two instances relaying at once, a cursor reset as after a crash, two tenants
-with the same order id).
+Safe to run on several instances at once and to repeat after a crash: a
+department refuses a second order with the same id (counted as already
+delivered, not a failure), each cursor only ever moves forward, and an
+instance that loses a race on a department's version abandons the pass and
+retries on the next tick. This is checked against a real Postgres
+(`tests/postgres.integration.test.ts`, for each department: two instances
+relaying at once, a cursor reset as after a crash, two tenants with the same
+order id, one department unreadable).
 
 What to know before relying on it:
 
-- **A refused order is skipped, not retried**, and then shows as "awaiting the
-  lab" indefinitely. The lab engine can only refuse a duplicate today, so this
-  cannot happen yet, but the server logs `lab-relay-refused` with the order id
+- **"Received" means the order is in that department's record in this system.**
+  There is no lab, radiology or pharmacy screen or endpoint yet, so nobody
+  there is known to have seen it. The encounter screen says so beside the list.
+- **A refused order is skipped, not retried**, and then shows as "awaiting"
+  indefinitely. Each engine can only refuse a duplicate today, so this cannot
+  happen yet, but the server logs `<department>-relay-refused` with the order id
   if it ever does; there is no dead-letter store or alert on it.
-- **A stuck relay looks like "awaiting the lab".** If every pass fails (say the
-  database is unreachable for the lab stream only), `/readyz` does not say so.
-  There is no lag metric yet.
-- Only lab orders are delivered. Imaging and pharmacy orders are committed and
-  then go nowhere until their relays are run here too.
+- **A stuck relay looks like "awaiting".** If every pass fails (say the
+  database is unreachable for one department's stream only), `/readyz` does not
+  say so. There is no lag metric yet.
+- **A prescription is only a medication code.** The pharmacy receives no
+  quantity, dose, route, frequency or duration, and nothing checks allergies or
+  interactions (`docs/PHARMACY_QUESTIONS.md`).
 - Not verified against a hospital's own database.
 
 ## What it does not do yet
 
-No order cancel/amend. Order status after placing is lab-only (above).
+No order cancel/amend. Nothing at the department end acts on a received order yet (no lab, radiology or pharmacy screens).
 
 Durable storage (`XHIS_POSTGRES_URL`) is exercised end to end by
 `tests/postgres.integration.test.ts`: an order surviving a restart, the audit

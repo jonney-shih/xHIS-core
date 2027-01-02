@@ -130,30 +130,43 @@ async function main(): Promise<void> {
     logger: { level: config.value.logLevel },
   });
 
-  let relayLoop: RelayLoop | undefined;
+  // One loop per department, so one that is slow or failing does not hold up the others.
+  const relayLoops: RelayLoop[] = [];
   if (config.value.relayIntervalSeconds > 0) {
-    relayLoop = startRelayLoop({
-      run: services.relayToLab,
-      intervalMs: config.value.relayIntervalSeconds * 1000,
-      isConflict: services.isCommitConflict,
-      onPass: (pass) => {
-        app.log.info({ event: 'lab-relay', entries: pass.entries, ordered: pass.ordered, failed: pass.failures.length }, 'lab relay pass');
-        // Each refused order is skipped, never retried, and shows as "awaiting the lab" forever: say which.
-        for (const failure of pass.failures) {
-          app.log.error({ event: 'lab-relay-refused', orderId: failure.orderId, reason: failure.reason }, 'the lab refused an order');
-        }
-      },
-      onError: (error) => {
-        app.log.error({ event: 'lab-relay-error', error: error instanceof Error ? error.message : 'unknown' }, 'lab relay pass failed');
-      },
-    });
-    process.stderr.write(`lab relay: every ${config.value.relayIntervalSeconds}s\n`);
+    const departments = [
+      { name: 'lab', run: services.relayToLab },
+      { name: 'imaging', run: services.relayToImaging },
+      { name: 'pharmacy', run: services.relayToPharmacy },
+    ] as const;
+    for (const { name, run } of departments) {
+      relayLoops.push(
+        startRelayLoop({
+          run,
+          intervalMs: config.value.relayIntervalSeconds * 1000,
+          isConflict: services.isCommitConflict,
+          onPass: (pass) => {
+            app.log.info(
+              { event: `${name}-relay`, entries: pass.entries, ordered: pass.ordered, failed: pass.failures.length },
+              `${name} relay pass`,
+            );
+            // Each refused order is skipped, never retried, and shows as "awaiting" forever: say which.
+            for (const failure of pass.failures) {
+              app.log.error({ event: `${name}-relay-refused`, orderId: failure.orderId, reason: failure.reason }, `the ${name} refused an order`);
+            }
+          },
+          onError: (error) => {
+            app.log.error({ event: `${name}-relay-error`, error: error instanceof Error ? error.message : 'unknown' }, `${name} relay pass failed`);
+          },
+        }),
+      );
+    }
+    process.stderr.write(`department relays (lab, imaging, pharmacy): every ${config.value.relayIntervalSeconds}s\n`);
   } else {
-    process.stderr.write('warning: XHIS_API_RELAY_INTERVAL_SECONDS=0; lab orders will not be delivered to the lab\n');
+    process.stderr.write('warning: XHIS_API_RELAY_INTERVAL_SECONDS=0; orders will not be delivered to the lab, imaging or the pharmacy\n');
   }
 
   const shutdown = (): void => {
-    relayLoop?.stop();
+    for (const relayLoop of relayLoops) relayLoop.stop();
     managedLdap?.stop();
     void app
       .close()

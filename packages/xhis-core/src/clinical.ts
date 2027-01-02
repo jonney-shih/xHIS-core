@@ -19,11 +19,14 @@
  * path for a person directly issuing instructions (as opposed to
  * `act()`, which is the Plan -> Check -> Act path for a proposal).
  *
- * Also one relay: `relayOutpatientEffectsToLabFrom`, the CPOE-to-lab
- * delivery a database-backed server has to run for a lab order to reach
- * the lab at all. The rest of the `integration/` relays and adapters are
- * not exported yet -- add each when a real caller needs it, not before.
- * No ID constructors either: a lab order's id is its CPOE order id.
+ * Also three relays -- `relayOutpatientEffectsToLabFrom`,
+ * `relayOutpatientEffectsToImagingFrom` and
+ * `relayOutpatientEffectsToPharmacyFrom` -- the CPOE-to-department
+ * deliveries a database-backed server has to run for an order to reach the
+ * lab, radiology or the pharmacy at all. The rest of the `integration/`
+ * relays and adapters are not exported yet -- add each when a real caller
+ * needs it, not before. No ID constructors either: a department order's id
+ * is its CPOE order id.
  */
 
 // patient
@@ -122,8 +125,16 @@ export type {
 } from './human/humanActionAuditRecord.js';
 export { resolveActorForInstructions } from './agentic/identity/resolveActorForInstructions.js';
 
-// outpatient -> lab delivery (the one relay a server needs to run)
+// outpatient -> lab, imaging and pharmacy delivery (the relays a server needs to run)
 export {
   relayOutpatientEffectsToLabFrom,
   type RelayOutpatientEffectsToLabResult,
 } from './integration/outboxRelayOutpatientToLab.js';
+export {
+  relayOutpatientEffectsToImagingFrom,
+  type RelayOutpatientEffectsToImagingResult,
+} from './integration/outboxRelayOutpatientToImaging.js';
+export {
+  relayOutpatientEffectsToPharmacyFrom,
+  type RelayOutpatientEffectsToPharmacyResult,
+} from './integration/outboxRelayOutpatientToPharmacy.js';

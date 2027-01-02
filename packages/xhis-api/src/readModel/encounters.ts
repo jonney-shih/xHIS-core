@@ -4,7 +4,7 @@ import type {
   OutpatientEncounterRecord,
   SoapNoteRecord,
 } from '@xhis/core/clinical';
-import { fulfilmentOf, type Fulfilment, type LabView } from './fulfilment.js';
+import { fulfilmentOf, type Departments, type Fulfilment } from './fulfilment.js';
 
 /**
  * Pure projections of `OutpatientContext` for the HTTP layer. No I/O, no
@@ -69,7 +69,7 @@ export function getEncounterDetail(
   context: OutpatientContext,
   id: string,
   viewerId: string,
-  lab: LabView,
+  departments: Departments,
 ): EncounterDetail | undefined {
   const encounter = context.encounters[id];
   if (!encounter) return undefined;
@@ -83,6 +83,6 @@ export function getEncounterDetail(
     orders: Object.values(context.cpoeOrders)
       .filter((order) => order.encounterId === id)
       .sort((a, b) => (a.placedAt < b.placedAt ? -1 : a.placedAt > b.placedAt ? 1 : 0))
-      .map((order) => ({ ...order, fulfilment: fulfilmentOf(order, lab) })),
+      .map((order) => ({ ...order, fulfilment: fulfilmentOf(order, departments) })),
   };
 }

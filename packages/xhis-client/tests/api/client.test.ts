@@ -67,13 +67,13 @@ describe('createApiClient responses', () => {
       'GET /api/encounters': () => ({ status: 200, body: { total: 1, limit: 50, offset: 0, items: [ENC] } }),
       'GET /api/encounters/e1': () => ({
         status: 200,
-        body: { encounter: ENC, soapNotes: [], orders: [{ ...ORDER, fulfilment: { tracked: true, stage: 'received' } }] },
+        body: { encounter: ENC, soapNotes: [], orders: [{ ...ORDER, fulfilment: { tracked: true, department: 'lab', stage: 'received' } }] },
       }),
     });
     expect(await api.listEncounters()).toMatchObject({ ok: true, value: { total: 1, items: [ENC] } });
     expect(await api.getEncounter('e1')).toEqual({
       ok: true,
-      value: { encounter: ENC, orders: [{ ...ORDER, fulfilment: { tracked: true, stage: 'received' } }] },
+      value: { encounter: ENC, orders: [{ ...ORDER, fulfilment: { tracked: true, department: 'lab', stage: 'received' } }] },
     });
   });
 

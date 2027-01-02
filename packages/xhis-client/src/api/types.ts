@@ -47,21 +47,30 @@ export interface Order {
   readonly placedAt: string;
 }
 
-/** Where a lab order stands in the lab. Mirrors `@xhis/api`'s `readModel/fulfilment.ts`. */
-export type LabStage = 'awaiting-lab' | 'received' | 'resulted' | 'cancelled' | 'unknown';
+/** The department that fills an order. Mirrors `@xhis/api`'s `readModel/fulfilment.ts`. */
+export type Department = 'lab' | 'imaging' | 'pharmacy';
+
+/**
+ * Where an order stands in its department. `received` means the order is in
+ * that department's record in the system -- not that anyone there has seen
+ * it. `performed` is imaging only; `cancelled` is lab and imaging only.
+ */
+export type Stage = 'awaiting' | 'received' | 'performed' | 'completed' | 'cancelled' | 'unknown';
 
 /**
  * Where an order stands after it was placed, as the server reports it.
- * Only lab orders are followed; `tracked: false` means "not followed",
- * which is not the same as "nothing happened".
+ * `tracked: false` means "not followed", which is not the same as
+ * "nothing happened".
  */
 export type Fulfilment =
   | { readonly tracked: false }
   | {
       readonly tracked: true;
-      readonly stage: LabStage;
-      readonly resultedAt?: string;
-      /** True when the result was corrected after it was first reported. */
+      readonly department: Department;
+      readonly stage: Stage;
+      /** When the result was first reported, or the medication dispensed. Only for `completed`. */
+      readonly completedAt?: string;
+      /** True when the report was corrected after it was first reported. Lab and imaging. */
       readonly amended?: boolean;
     };
 

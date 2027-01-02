@@ -7,16 +7,30 @@ import {
   type ImperativeShell,
 } from '@xhis/core';
 import { EXAMPLE_POLICY_VERSION, type LoadedApprovalPolicy } from './approvalPolicy.js';
-import { EMPTY_LAB_CONTEXT, runLabRelayPass, type LabRelayPass } from './labRelay.js';
+import {
+  EMPTY_IMAGING_CONTEXT,
+  EMPTY_LAB_CONTEXT,
+  EMPTY_PHARMACY_CONTEXT,
+  runImagingRelayPass,
+  runLabRelayPass,
+  runPharmacyRelayPass,
+  type RelayPass,
+} from './departmentRelay.js';
 import {
   EXAMPLE_outpatientApprovalPolicy,
   type HumanActionAuditRecord,
+  type ImagingContext,
+  type ImagingEffect,
+  type ImagingInstruction,
   type LabContext,
   type LabEffect,
   type LabInstruction,
   type OutpatientContext,
   type OutpatientEffect,
   type OutpatientInstruction,
+  type PharmacyContext,
+  type PharmacyEffect,
+  type PharmacyInstruction,
 } from '@xhis/core/clinical';
 
 export type OutpatientShell = ImperativeShell<
@@ -89,10 +103,18 @@ export interface ApiServices {
    * directly. Throws when the lab's own version was lost to another
    * instance or the store is unreachable; the next pass retries.
    */
-  readonly relayToLab: () => Promise<LabRelayPass>;
+  readonly relayToLab: () => Promise<RelayPass>;
+  /** The same, delivering committed CPOE imaging orders to imaging. */
+  readonly relayToImaging: () => Promise<RelayPass>;
+  /** The same, delivering committed CPOE pharmacy orders to the pharmacy. */
+  readonly relayToPharmacy: () => Promise<RelayPass>;
   /** What the lab currently holds. Throws when it cannot be read: a caller
    * must then say the status is unknown, never that it is "awaiting". */
   readonly readLab: () => Promise<LabContext>;
+  /** What imaging currently holds; throws like `readLab`. */
+  readonly readImaging: () => Promise<ImagingContext>;
+  /** What the pharmacy currently holds; throws like `readLab`. */
+  readonly readPharmacy: () => Promise<PharmacyContext>;
   /** True when a failed commit lost an optimistic-concurrency race (so the
    * caller should re-read and retry) rather than failing outright. */
   readonly isCommitConflict: (error: unknown) => boolean;
@@ -135,7 +157,16 @@ export function createInMemoryServices(
   const source = identity ?? createDevIdentitySource(identities);
   const shell = outpatientShell;
   const labShell = createInMemoryShell<LabContext, LabInstruction, LabEffect>();
-  let relayedThrough = 0;
+  const imagingShell = createInMemoryShell<ImagingContext, ImagingInstruction, ImagingEffect>();
+  const pharmacyShell = createInMemoryShell<PharmacyContext, PharmacyInstruction, PharmacyEffect>();
+  // One cursor per department: each is told of an order independently of the others.
+  const relayedThrough = { lab: 0, imaging: 0, pharmacy: 0 };
+  const cursorFor = (department: keyof typeof relayedThrough) => ({
+    read: () => relayedThrough[department],
+    advance: (processedThroughIndex: number) => {
+      relayedThrough[department] = Math.max(relayedThrough[department], processedThroughIndex);
+    },
+  });
   return {
     identityProvider: source.provider,
     identityReady: source.ready,
@@ -144,15 +175,26 @@ export function createInMemoryServices(
       runLabRelayPass({
         readEffectsAfter: (fromIndex) => shell.commits.slice(fromIndex),
         batchSize: Number.POSITIVE_INFINITY,
-        cursor: {
-          read: () => relayedThrough,
-          advance: (processedThroughIndex) => {
-            relayedThrough = Math.max(relayedThrough, processedThroughIndex);
-          },
-        },
-        labShell,
+        cursor: cursorFor('lab'),
+        shell: labShell,
+      }),
+    relayToImaging: () =>
+      runImagingRelayPass({
+        readEffectsAfter: (fromIndex) => shell.commits.slice(fromIndex),
+        batchSize: Number.POSITIVE_INFINITY,
+        cursor: cursorFor('imaging'),
+        shell: imagingShell,
+      }),
+    relayToPharmacy: () =>
+      runPharmacyRelayPass({
+        readEffectsAfter: (fromIndex) => shell.commits.slice(fromIndex),
+        batchSize: Number.POSITIVE_INFINITY,
+        cursor: cursorFor('pharmacy'),
+        shell: pharmacyShell,
       }),
     readLab: async () => (await labShell.readLatest()) ?? EMPTY_LAB_CONTEXT,
+    readImaging: async () => (await imagingShell.readLatest()) ?? EMPTY_IMAGING_CONTEXT,
+    readPharmacy: async () => (await pharmacyShell.readLatest()) ?? EMPTY_PHARMACY_CONTEXT,
     outpatientApprovalPolicy: approvalPolicy?.policy ?? EXAMPLE_outpatientApprovalPolicy,
     outpatientApprovalPolicyVersion: approvalPolicy?.version ?? EXAMPLE_POLICY_VERSION,
     isCommitConflict: () => false,

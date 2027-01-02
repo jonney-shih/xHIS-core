@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { ApiClient } from '../api/client.js';
 import { describeFailure } from '../failureMessages.js';
-import { describeFulfilment, describeOrder, formatTime } from '../format.js';
+import { describeFulfilment, describeOrder, formatTime, RECEIVED_NOTE } from '../format.js';
 import { useLoad } from '../useLoad.js';
 import { OrderForm } from './OrderForm.js';
 
@@ -54,6 +54,9 @@ export function EncounterDetail({ api, encounterId, onSessionEnded }: Props) {
                 </li>
               ))}
             </ul>
+          )}
+          {state.value.orders.some((order) => order.fulfilment.tracked && order.fulfilment.stage === 'received') && (
+            <p data-testid="received-note">{RECEIVED_NOTE}</p>
           )}
 
           {/* After the list, not beside the heading: a status changes while the screen is open (received, then resulted) and is only as fresh as the last read. */}

@@ -272,20 +272,41 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
     await expectNothingLost(tenantId, a.app, results);
   });
 
-  describe('order status after placing (lab relay)', () => {
+  describe('order status after placing (the department relays)', () => {
+    // Each department has its own stream, its own cursor and its own relay.
+    const DEPARTMENTS = [
+      { name: 'lab', relay: 'relayToLab', read: 'readLab', key: 'orders', cursor: 'outpatient-to-lab', detail: { orderType: 'lab', testCode: 'CBC' } },
+      { name: 'imaging', relay: 'relayToImaging', read: 'readImaging', key: 'studies', cursor: 'outpatient-to-imaging', detail: { orderType: 'imaging', modality: 'CT' } },
+      {
+        name: 'pharmacy',
+        relay: 'relayToPharmacy',
+        read: 'readPharmacy',
+        key: 'prescriptions',
+        cursor: 'outpatient-to-pharmacy',
+        detail: { orderType: 'pharmacy', medicationCode: 'AMOX500' },
+      },
+    ] as const;
+    type Department = (typeof DEPARTMENTS)[number];
+    const order = (d: Department, orderId: string) => ({ orderId, detail: d.detail });
+
     const statusOf = async (app: Awaited<ReturnType<typeof boot>>['app'], orderId: string) => {
       const detail = await app.inject({ method: 'GET', url: '/encounters/e1', headers: bearer(PHYSICIAN.id) });
       expect(detail.statusCode).toBe(200);
       return (detail.json().orders as { orderId: string; fulfilment: unknown }[]).find((o) => o.orderId === orderId)?.fulfilment;
     };
-    const labOrdersOf = (tenantId: string) =>
-      inTenant(`${tenantId}#lab`, async (c) =>
-        (await c.query<{ context: { orders: Record<string, unknown> } }>('SELECT context FROM xhis_shell_commits ORDER BY version DESC LIMIT 1')).rows[0]?.context.orders ?? {},
+    /** What a department's own stored stream holds, straight from the database. */
+    const storedBy = (tenantId: string, d: Department) =>
+      inTenant(`${tenantId}#${d.name}`, async (c) =>
+        Object.keys(
+          (await c.query<{ context: Record<string, Record<string, unknown>> }>('SELECT context FROM xhis_shell_commits ORDER BY version DESC LIMIT 1')).rows[0]?.context[d.key] ?? {},
+        ).sort(),
       );
+    const versionsOfStream = (tenantId: string, d: Department) =>
+      inTenant(`${tenantId}#${d.name}`, async (c) => (await c.query('SELECT version FROM xhis_shell_commits')).rowCount);
     /** Run passes until nothing more happens, tolerating a lost race with the other instance. */
-    async function drain(instances: ApiServices[]): Promise<void> {
+    async function drain(instances: ApiServices[], d: Department): Promise<void> {
       for (let round = 0; round < 10; round += 1) {
-        const results = await Promise.allSettled(instances.map((s) => s.relayToLab()));
+        const results = await Promise.allSettled(instances.map((s) => s[d.relay]()));
         const quiet = results.every((r) => r.status === 'fulfilled' && r.value.entries === 0);
         for (const r of results) {
           if (r.status === 'rejected' && !instances[0]!.isCommitConflict(r.reason)) throw r.reason;
@@ -295,83 +316,95 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
       throw new Error('the relay did not settle');
     }
 
-    it('a lab order is awaiting the lab, then received once relayed, and both survive a restart', async () => {
-      const tenantId = newTenant();
-      const first = await boot(tenantId, true);
-      expect((await post(first.app, lab('ord-1'))).statusCode).toBe(201);
-      expect(await statusOf(first.app, 'ord-1')).toEqual({ tracked: true, stage: 'awaiting-lab' });
+    describe.each(DEPARTMENTS)('$name', (d) => {
+      it('an order is awaiting, then received once relayed, and both survive a restart', async () => {
+        const tenantId = newTenant();
+        const first = await boot(tenantId, true);
+        expect((await post(first.app, order(d, 'ord-1'))).statusCode).toBe(201);
+        expect(await statusOf(first.app, 'ord-1')).toEqual({ tracked: true, department: d.name, stage: 'awaiting' });
 
-      expect(await first.services.relayToLab()).toMatchObject({ ordered: 1, failures: [] });
-      expect(await statusOf(first.app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
-      await first.close();
+        expect(await first.services[d.relay]()).toMatchObject({ ordered: 1, failures: [] });
+        expect(await statusOf(first.app, 'ord-1')).toEqual({ tracked: true, department: d.name, stage: 'received' });
+        await first.close();
 
-      // A brand-new instance: the lab's state and the cursor were stored, not remembered.
-      const second = await boot(tenantId);
-      expect(await statusOf(second.app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
-      expect(await second.services.relayToLab()).toMatchObject({ entries: 0, ordered: 0 });
-      expect(Object.keys(await labOrdersOf(tenantId))).toEqual(['ord-1']);
+        // A brand-new instance: the department's state and the cursor were stored, not remembered.
+        const second = await boot(tenantId);
+        expect(await statusOf(second.app, 'ord-1')).toEqual({ tracked: true, department: d.name, stage: 'received' });
+        expect(await second.services[d.relay]()).toMatchObject({ entries: 0, ordered: 0 });
+        expect(await storedBy(tenantId, d)).toEqual(['ord-1']);
+      });
+
+      it('two instances relaying at once deliver every order exactly once', async () => {
+        const tenantId = newTenant();
+        const a = await boot(tenantId, true);
+        const b = await boot(tenantId);
+        const ids = Array.from({ length: 10 }, (_, i) => `ord-${i}`);
+        for (const orderId of ids) expect((await post(a.app, order(d, orderId))).statusCode).toBe(201);
+
+        await drain([a.services, b.services], d);
+
+        expect(await storedBy(tenantId, d)).toEqual([...ids].sort());
+        for (const orderId of ids) {
+          expect(await statusOf(a.app, orderId)).toEqual({ tracked: true, department: d.name, stage: 'received' });
+          expect(await statusOf(b.app, orderId)).toEqual({ tracked: true, department: d.name, stage: 'received' });
+        }
+      });
+
+      it('a crash between the department commit and the cursor advance redelivers harmlessly', async () => {
+        const tenantId = newTenant();
+        const { app, services } = await boot(tenantId, true);
+        await post(app, order(d, 'ord-1'));
+        await services[d.relay]();
+        const versionsBefore = await versionsOfStream(tenantId, d);
+
+        // As if the process died after committing to the department and before moving the cursor.
+        await inTenant(tenantId, (c) => c.query('UPDATE xhis_relay_cursors SET processed_through = 0 WHERE name = $1', [d.cursor]));
+        const replay = await services[d.relay]();
+
+        expect(replay).toMatchObject({ ordered: 0, failures: [] });
+        expect(replay.entries).toBeGreaterThan(0);
+        expect(await versionsOfStream(tenantId, d)).toBe(versionsBefore);
+        expect(await statusOf(app, 'ord-1')).toEqual({ tracked: true, department: d.name, stage: 'received' });
+      });
+
+      it("one tenant's delivered order never makes another tenant's order look received", async () => {
+        const a = await boot(newTenant(), true);
+        const b = await boot(newTenant(), true);
+        await post(a.app, order(d, 'ord-1'));
+        await post(b.app, order(d, 'ord-1'));
+        await a.services[d.relay]();
+
+        expect(await statusOf(a.app, 'ord-1')).toEqual({ tracked: true, department: d.name, stage: 'received' });
+        expect(await statusOf(b.app, 'ord-1')).toEqual({ tracked: true, department: d.name, stage: 'awaiting' });
+      });
+
+      it('when its stream cannot be read the encounter is still served, and only this department\'s order is unknown', async () => {
+        const { app, services } = await boot(newTenant(), true);
+        for (const other of DEPARTMENTS) await post(app, order(other, `ord-${other.name}`));
+        for (const other of DEPARTMENTS) await services[other.relay]();
+        const broken: ApiServices = { ...services, [d.read]: () => Promise.reject(new Error('store down')) };
+        const brokenApp = buildApp({ services: broken, auth: { secret: SECRET }, clock: () => new Date(NOW * 1000) });
+        open.push(() => brokenApp.close());
+
+        for (const other of DEPARTMENTS) {
+          expect(await statusOf(brokenApp, `ord-${other.name}`)).toEqual({
+            tracked: true,
+            department: other.name,
+            stage: other === d ? 'unknown' : 'received',
+          });
+        }
+      });
     });
 
-    it('an imaging order is not followed, even after the relay has run', async () => {
-      const { app, services } = await boot(newTenant(), true);
-      await post(app, { orderId: 'img-1', detail: { orderType: 'imaging', modality: 'CT' } });
-      await services.relayToLab();
-      expect(await statusOf(app, 'img-1')).toEqual({ tracked: false });
-    });
-
-    it('two instances relaying at once deliver every order to the lab exactly once', async () => {
-      const tenantId = newTenant();
-      const a = await boot(tenantId, true);
-      const b = await boot(tenantId);
-      const ids = Array.from({ length: 10 }, (_, i) => `ord-${i}`);
-      for (const orderId of ids) expect((await post(a.app, lab(orderId))).statusCode).toBe(201);
-
-      await drain([a.services, b.services]);
-
-      expect(Object.keys(await labOrdersOf(tenantId)).sort()).toEqual([...ids].sort());
-      for (const orderId of ids) {
-        expect(await statusOf(a.app, orderId)).toEqual({ tracked: true, stage: 'received' });
-        expect(await statusOf(b.app, orderId)).toEqual({ tracked: true, stage: 'received' });
-      }
-    });
-
-    it('a crash between the lab commit and the cursor advance redelivers harmlessly', async () => {
+    it('each order reaches only its own department, in the database as well as on screen', async () => {
       const tenantId = newTenant();
       const { app, services } = await boot(tenantId, true);
-      await post(app, lab('ord-1'));
-      await services.relayToLab();
-      const labVersionsBefore = await inTenant(`${tenantId}#lab`, async (c) => (await c.query('SELECT version FROM xhis_shell_commits')).rowCount);
+      for (const d of DEPARTMENTS) expect((await post(app, order(d, `ord-${d.name}`))).statusCode).toBe(201);
 
-      // As if the process died after committing to the lab and before moving the cursor.
-      await inTenant(tenantId, (c) => c.query("UPDATE xhis_relay_cursors SET processed_through = 0 WHERE name = 'outpatient-to-lab'"));
-      const replay = await services.relayToLab();
+      // Each relay only knows its own orders: running one delivers one.
+      for (const d of DEPARTMENTS) expect(await services[d.relay]()).toMatchObject({ ordered: 1, failures: [] });
 
-      expect(replay).toMatchObject({ ordered: 0, failures: [] });
-      expect(replay.entries).toBeGreaterThan(0);
-      expect(await inTenant(`${tenantId}#lab`, async (c) => (await c.query('SELECT version FROM xhis_shell_commits')).rowCount)).toBe(labVersionsBefore);
-      expect(await statusOf(app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
-    });
-
-    it("one tenant's delivered lab order never makes another tenant's order look received", async () => {
-      const a = await boot(newTenant(), true);
-      const b = await boot(newTenant(), true);
-      await post(a.app, lab('ord-1'));
-      await post(b.app, lab('ord-1'));
-      await a.services.relayToLab();
-
-      expect(await statusOf(a.app, 'ord-1')).toEqual({ tracked: true, stage: 'received' });
-      expect(await statusOf(b.app, 'ord-1')).toEqual({ tracked: true, stage: 'awaiting-lab' });
-    });
-
-    it('when the lab stream cannot be read the encounter is still served and the order is unknown', async () => {
-      const { app, services } = await boot(newTenant(), true);
-      await post(app, lab('ord-1'));
-      await services.relayToLab();
-      const broken: ApiServices = { ...services, readLab: () => Promise.reject(new Error('lab store down')) };
-      const brokenApp = buildApp({ services: broken, auth: { secret: SECRET }, clock: () => new Date(NOW * 1000) });
-      open.push(() => brokenApp.close());
-
-      expect(await statusOf(brokenApp, 'ord-1')).toEqual({ tracked: true, stage: 'unknown' });
+      for (const d of DEPARTMENTS) expect(await storedBy(tenantId, d)).toEqual([`ord-${d.name}`]);
     });
   });
 });
