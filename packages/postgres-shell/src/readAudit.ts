@@ -3,14 +3,16 @@ import { withTenantConnection } from './tenantTransaction.js';
 
 /**
  * One access to patient data. `outcome` is `'allowed'` (the data was
- * returned) or `'denied'` (a known caller was refused). `patientIds` are
+ * returned), `'denied'` (a known caller was refused), `'unauthenticated'` (no
+ * valid token) or `'rate_limited'`. `patientIds` are
  * the patients whose records the response contained -- the point of a
  * read audit is being able to answer "who looked at patient X".
  */
 export interface ReadAuditEntry {
   readonly occurredAt: string;
+  /** Empty only for `unauthenticated`: no actor could be verified. */
   readonly actorId: string;
-  readonly outcome: 'allowed' | 'denied';
+  readonly outcome: 'allowed' | 'denied' | 'unauthenticated' | 'rate_limited';
   readonly resource: 'encounters' | 'encounter';
   readonly encounterId?: string;
   readonly patientIds: readonly string[];

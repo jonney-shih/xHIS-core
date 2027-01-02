@@ -293,6 +293,30 @@ describe.skipIf(!connectionString)('xhis-api over a real Postgres', () => {
     expect(rows[1]).toEqual({ actor_id: PHARMACIST.id, outcome: 'denied', resource: 'encounter', encounter_id: 'e1', patient_ids: [] });
   });
 
+  it('a read with no valid token, and a rate-limited one, are recorded too', async () => {
+    const tenantId = `api-test-${randomUUID()}`;
+    const { services } = await boot(tenantId, true);
+    const app = buildApp({
+      services,
+      auth: { secret: SECRET },
+      clock: () => new Date(NOW * 1000),
+      read: { requestsPerMinute: 1 },
+    });
+    open.push(() => app.close());
+
+    expect((await app.inject({ url: '/encounters' })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/encounters', headers: bearer(PHYSICIAN.id) })).statusCode).toBe(200);
+    expect((await app.inject({ url: '/encounters', headers: bearer(PHYSICIAN.id) })).statusCode).toBe(429);
+    expect((await app.inject({ url: '/encounters', headers: bearer(PHYSICIAN.id) })).statusCode).toBe(429);
+
+    const rows = await readAuditsOf(tenantId);
+    expect(rows.map((r) => [r['actor_id'], r['outcome']])).toEqual([
+      ['', 'unauthenticated'],
+      [PHYSICIAN.id, 'allowed'],
+      [PHYSICIAN.id, 'rate_limited'], // one row for the window, not one per refused call
+    ]);
+  });
+
   describe('order status after placing (the department relays)', () => {
     // Each department has its own stream, its own cursor and its own relay.
     const DEPARTMENTS = [

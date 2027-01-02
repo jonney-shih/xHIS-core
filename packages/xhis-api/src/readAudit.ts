@@ -9,9 +9,14 @@
  * trace. A refusal (403) is still sent if its audit entry cannot be
  * written -- nothing was disclosed -- but the failure is logged.
  *
- * Not covered: an unauthenticated request (401) has no actor to
- * attribute, and a rate-limited one (429) is refused before any data is
- * touched; both are logged, not audited.
+ * Two more refusals are recorded, with limits (see `readAccess.ts`):
+ * a request with no valid token (`unauthenticated`: no actor is
+ * attributed, `actorId` is empty) and one refused by the read rate limit
+ * (`rate_limited`). Both are attacker-triggerable, so neither writes a
+ * row per request: unauthenticated rows are capped per minute, and a
+ * rate-limited actor gets one row per minute, not one per refused call.
+ * Requests that reach no patient data and name no read (404, a 403 for an
+ * identity the directory does not know) are logged, not audited.
  *
  * The entry shape mirrors `@xhis/postgres-shell`'s `ReadAuditEntry`; it
  * is restated here because only the composition modules may import that
@@ -20,8 +25,9 @@
 export interface ReadAuditEntry {
   /** ISO time, from the API's own clock -- never from the request. */
   readonly occurredAt: string;
+  /** The verified actor; empty only for `unauthenticated`, where none exists. */
   readonly actorId: string;
-  readonly outcome: 'allowed' | 'denied';
+  readonly outcome: 'allowed' | 'denied' | 'unauthenticated' | 'rate_limited';
   readonly resource: 'encounters' | 'encounter';
   readonly encounterId?: string;
   /** Patients whose records the response contained (none when denied). */

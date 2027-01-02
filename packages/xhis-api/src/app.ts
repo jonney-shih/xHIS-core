@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { createAuthenticator } from './auth/authenticator.js';
 import { requireKnownCaller } from './auth/caller.js';
-import { DEFAULT_READ_ROLES, rateLimitByActor, requireReadRole } from './auth/readAccess.js';
+import { DEFAULT_READ_ROLES, auditUnauthenticatedRead, rateLimitByActor, requireReadRole } from './auth/readAccess.js';
 import { createRateLimiter } from './rateLimit.js';
 import { registerEncounterRoutes } from './routes/encounters.js';
 import { registerOrderRoutes } from './routes/orders.js';
@@ -124,7 +124,14 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   // identity provider knows. A nested scope so `/whoami` above stays
   // available to a valid token whose holder has no roles yet.
   void app.register(async (clinicalScope) => {
-    clinicalScope.addHook('onRequest', createAuthenticator({ secret: options.auth.secret, now }));
+    clinicalScope.addHook(
+      'onRequest',
+      createAuthenticator({
+        secret: options.auth.secret,
+        now,
+        onFailure: auditUnauthenticatedRead(services.readAudit, clock),
+      }),
+    );
     clinicalScope.addHook('onRequest', requireKnownCaller(services, now));
     registerOrderRoutes(clinicalScope, services, clock);
 
@@ -140,7 +147,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     });
     void clinicalScope.register(async (readScope) => {
       readScope.addHook('onRequest', requireReadRole(readRoles, services.readAudit, clock));
-      readScope.addHook('onRequest', rateLimitByActor(readLimiter));
+      readScope.addHook('onRequest', rateLimitByActor(readLimiter, services.readAudit, clock));
       registerEncounterRoutes(readScope, services, clock);
     });
   });

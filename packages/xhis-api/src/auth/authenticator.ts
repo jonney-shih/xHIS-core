@@ -17,6 +17,8 @@ export interface AuthenticatorOptions {
   readonly secret: string;
   /** Whole seconds since the epoch. Injectable so expiry is testable. */
   readonly now: () => number;
+  /** Called once per refused request, before the 401 is sent. Its failure never changes the answer. */
+  readonly onFailure?: (request: FastifyRequest) => Promise<void> | void;
 }
 
 const BEARER = /^Bearer ([^\s]+)$/;
@@ -33,6 +35,11 @@ export function createAuthenticator(options: AuthenticatorOptions) {
 
     if (!verified || !verified.ok) {
       request.log.warn({ reason: verified ? verified.error : 'missing-or-malformed-header' }, 'authentication failed');
+      if (options.onFailure) {
+        await Promise.resolve(options.onFailure(request)).catch((error: unknown) =>
+          request.log.error({ err: error }, 'recording the failed authentication failed'),
+        );
+      }
       return reply
         .header('WWW-Authenticate', 'Bearer')
         .status(401)

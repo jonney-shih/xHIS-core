@@ -221,5 +221,10 @@ no need-to-know rule beyond role (nothing like "only my patients"), and every
 read is recorded in a read audit before the data is returned: `xhis_read_audit`
 in Postgres (append-only, tenant-isolated), in memory otherwise. If the audit
 cannot be written the read is refused with `503 audit_unavailable`. Refusals of
-a known caller are recorded too; 401, 404 and 429 are not. Retention and what
+a known caller are recorded too, as are reads with no valid token
+(`unauthenticated`, no actor) and reads refused by the rate limit
+(`rate_limited`). Both are attacker-triggerable, so they are capped: at most 60
+unauthenticated rows a minute for the whole process, and one rate-limited row a
+minute per actor (every refusal is still logged). 404 and a token for an
+identity the directory does not know are not audited. Retention and what
 the regulator requires are undecided.
