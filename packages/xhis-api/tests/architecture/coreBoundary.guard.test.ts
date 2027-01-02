@@ -13,8 +13,10 @@ import { describe, expect, it } from 'vitest';
  * - no other `@xhis/core/...` path, and no relative reach into
  *   `../xhis-core/` -- the same deep-import ban `xguard` lives under;
  * - no database driver (`pg`, ...): persistence goes through an
- *   `ImperativeShell` such as `@xhis/postgres-shell`, composed in
- *   `server.ts`, never written into a route handler;
+ *   `ImperativeShell` such as `@xhis/postgres-shell`, never written into
+ *   a route handler; `@xhis/postgres-shell` and `@xhis/ldap-identity`
+ *   themselves are imported only by the three composition modules in
+ *   `COMPOSITION_MODULES` below;
  * - no client/DOM code: rendering is the client package's job.
  */
 const BANNED: readonly { readonly label: string; readonly pattern: RegExp }[] = [
@@ -44,6 +46,12 @@ const BANNED: readonly { readonly label: string; readonly pattern: RegExp }[] = 
   { label: "an actor id read from a header other than 'authorization'", pattern: /headers\[?\.?['"]?x-actor/i },
 ];
 
+// The only modules that may import the persistence / identity packages.
+// Everything else (routes, read model, auth, app wiring) receives what it
+// needs through `ApiServices`, so swapping a backing store never touches it.
+const COMPOSITION_MODULES: readonly string[] = ['server.ts', 'postgresServices.ts', 'ldapIdentity.ts'];
+const COMPOSED_PACKAGE = /from\s+['"]@xhis\/(postgres-shell|ldap-identity)['"]/;
+
 function collectSourceFiles(dir: string): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(dir)) {
@@ -69,6 +77,15 @@ describe('xhis-api boundary guard', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('only the composition modules import @xhis/postgres-shell or @xhis/ldap-identity', () => {
+    const srcRoot = join(process.cwd(), 'src');
+    const offenders = collectSourceFiles(srcRoot)
+      .filter((file) => COMPOSED_PACKAGE.test(readFileSync(file, 'utf8')))
+      .map((file) => file.slice(srcRoot.length + 1))
+      .filter((relativePath) => !COMPOSITION_MODULES.includes(relativePath));
+    expect(offenders).toEqual([]);
+  });
+
   it("package.json lists no database or directory driver as a runtime dependency (pg is allowed as a devDependency, for the integration test only)", () => {
     const manifest = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
@@ -88,6 +105,9 @@ describe('xhis-api boundary guard', () => {
     expect(directory!.pattern.test("import { Client } from 'ldapts';")).toBe(true);
     // Composing the identity package is the sanctioned route; the library behind it is not.
     expect(directory!.pattern.test("import { createLdapDirectoryClient } from '@xhis/ldap-identity';")).toBe(false);
+    expect(COMPOSED_PACKAGE.test("import { createPostgresShellHandle } from '@xhis/postgres-shell';")).toBe(true);
+    expect(COMPOSED_PACKAGE.test("import { createLdapDirectoryClient } from '@xhis/ldap-identity';")).toBe(true);
+    expect(COMPOSED_PACKAGE.test("import { x } from '@xhis/core';")).toBe(false);
     const fromBody = BANNED.find((b) => b.label.startsWith('an actor id read from the request body'))!;
     expect(fromBody.pattern.test('const actor = request.body.actorId;')).toBe(true);
     expect(fromBody.pattern.test('const who = request.query.actor;')).toBe(true);
