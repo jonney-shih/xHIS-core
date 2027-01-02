@@ -29,6 +29,8 @@ export async function makeApp(
     identities?: readonly Identity[];
     context?: OutpatientContext;
     overrides?: Partial<ApiServices>;
+    read?: { roles?: readonly string[]; requestsPerMinute?: number };
+    clock?: () => Date;
   } = {},
 ) {
   const shell = newShell();
@@ -41,6 +43,11 @@ export async function makeApp(
   if (options.context) {
     await shell.commit(options.context, []);
   }
-  const app = buildApp({ services, auth: { secret: SECRET }, clock: () => new Date(NOW * 1000) });
+  const app = buildApp({
+    services,
+    auth: { secret: SECRET },
+    clock: options.clock ?? (() => new Date(NOW * 1000)),
+    ...(options.read && { read: options.read }),
+  });
   return { app, services, shell };
 }

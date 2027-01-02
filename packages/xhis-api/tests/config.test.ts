@@ -7,7 +7,7 @@ describe('loadConfig', () => {
   it('defaults to loopback, port 3000, info logging', () => {
     expect(loadConfig({ XHIS_API_AUTH_SECRET: SECRET })).toEqual({
       ok: true,
-      value: { host: '127.0.0.1', port: 3000, logLevel: 'info', authSecret: SECRET, devIdentities: [], relayIntervalSeconds: 5 },
+      value: { host: '127.0.0.1', port: 3000, logLevel: 'info', authSecret: SECRET, devIdentities: [], relayIntervalSeconds: 5, readRequestsPerMinute: 120 },
     });
   });
 
@@ -282,6 +282,27 @@ describe('loadConfig', () => {
       });
       expect(result.ok).toBe(false);
       expect(JSON.stringify(result)).not.toContain('bind-pw-Zq81');
+    });
+  });
+
+  describe('read access settings', () => {
+    const base = { XHIS_API_AUTH_SECRET: 'x'.repeat(32) };
+
+    it('parses a read role list and a rate limit', () => {
+      const result = loadConfig({ ...base, XHIS_API_READ_ROLES: ' physician, charge-nurse ', XHIS_API_READ_RATE_LIMIT: '30' });
+      expect(result).toMatchObject({ ok: true, value: { readRoles: ['physician', 'charge-nurse'], readRequestsPerMinute: 30 } });
+    });
+
+    it('refuses a malformed role list rather than guessing who may read', () => {
+      for (const bad of ['', 'physician,', ',physician', 'physician,,nurse', 'physician,physician']) {
+        expect(loadConfig({ ...base, XHIS_API_READ_ROLES: bad }), JSON.stringify(bad)).toMatchObject({ ok: false });
+      }
+    });
+
+    it('refuses a rate limit that is not a whole number in range', () => {
+      for (const bad of ['0', '-1', '1.5', 'abc', '', '100001']) {
+        expect(loadConfig({ ...base, XHIS_API_READ_RATE_LIMIT: bad }), JSON.stringify(bad)).toMatchObject({ ok: false });
+      }
     });
   });
 });

@@ -25,6 +25,11 @@ export interface ApiConfig {
   /** Seconds between passes that deliver committed lab orders to the lab.
    * 0 turns the delivery off (an order then stays "awaiting the lab"). */
   readonly relayIntervalSeconds: number;
+  /** Roles allowed to read clinical data. Absent: every role the approval
+   * policy lists (see `defaultReadRoles`). */
+  readonly readRoles?: readonly string[];
+  /** Reads per actor per minute; 429 beyond it. */
+  readonly readRequestsPerMinute: number;
 }
 
 /** Where roles come from in a real deployment (`docs/APPROVAL_POLICY.md`,
@@ -52,6 +57,7 @@ export interface LdapConfig {
 }
 
 const MIN_SECRET_LENGTH = 32;
+const DEFAULT_READ_REQUESTS_PER_MINUTE = 120;
 const DEFAULT_LDAP_REFRESH_SECONDS = 300;
 const DEFAULT_LDAP_MAX_CACHE_AGE_SECONDS = 900;
 const DEFAULT_RELAY_INTERVAL_SECONDS = 5;
@@ -123,6 +129,14 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
 
   const relayIntervalSeconds = boundedInteger(env, 'XHIS_API_RELAY_INTERVAL_SECONDS', DEFAULT_RELAY_INTERVAL_SECONDS, 0, 3600, issues);
 
+  const readRoles = parseReadRoles(env['XHIS_API_READ_ROLES'], issues);
+
+  const rawRate = env['XHIS_API_READ_RATE_LIMIT'] ?? String(DEFAULT_READ_REQUESTS_PER_MINUTE);
+  const readRequestsPerMinute = Number(rawRate);
+  if (!/^\d+$/.test(rawRate) || readRequestsPerMinute < 1 || readRequestsPerMinute > 100_000) {
+    issues.push(`'XHIS_API_READ_RATE_LIMIT' must be an integer from 1 to 100000 (reads per actor per minute), got '${rawRate}'`);
+  }
+
   if (issues.length > 0 || logLevel === undefined) {
     return err(issues);
   }
@@ -136,7 +150,27 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     ...(ldap && { ldap }),
     ...(postgres && { postgres }),
     ...(approvalPolicyFile !== undefined && { approvalPolicyFile }),
+    ...(readRoles !== undefined && { readRoles }),
+    readRequestsPerMinute,
   });
+}
+
+/** `physician,charge-nurse`. Strict: an empty entry or a duplicate is a
+ * typo, and a typo in an access list must stop the process, not quietly
+ * widen or narrow who can read patient data. An explicitly empty value is
+ * refused too -- "nobody may read" is never what a deployment means. */
+function parseReadRoles(raw: string | undefined, issues: string[]): readonly string[] | undefined {
+  if (raw === undefined) return undefined;
+  const roles = raw.split(',').map((role) => role.trim());
+  if (roles.some((role) => role === '')) {
+    issues.push("'XHIS_API_READ_ROLES' must be a comma-separated list of non-empty role names");
+    return undefined;
+  }
+  if (new Set(roles).size !== roles.length) {
+    issues.push("'XHIS_API_READ_ROLES' lists a role more than once");
+    return undefined;
+  }
+  return roles;
 }
 
 function parseDevIdentities(raw: string | undefined, issues: string[]): readonly Identity[] {

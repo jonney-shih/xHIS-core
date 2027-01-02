@@ -1,6 +1,8 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { createAuthenticator } from './auth/authenticator.js';
 import { requireKnownCaller } from './auth/caller.js';
+import { DEFAULT_READ_ROLES, rateLimitByActor, requireReadRole } from './auth/readAccess.js';
+import { createRateLimiter } from './rateLimit.js';
 import { registerEncounterRoutes } from './routes/encounters.js';
 import { registerOrderRoutes } from './routes/orders.js';
 import type { ApiServices } from './services.js';
@@ -12,7 +14,17 @@ export interface BuildAppOptions {
    * stamps onto clinical records. Injectable so both are testable. */
   readonly clock?: () => Date;
   readonly logger?: FastifyServerOptions['logger'];
+  /**
+   * Who may read clinical data, and how fast. Omitted: read roles default
+   * to `physician` only (`DEFAULT_READ_ROLES`), and each actor may make 120 reads per minute.
+   */
+  readonly read?: {
+    readonly roles?: readonly string[];
+    readonly requestsPerMinute?: number;
+  };
 }
+
+const DEFAULT_READS_PER_MINUTE = 120;
 
 /**
  * Builds the Fastify instance without listening, so tests drive it with
@@ -114,8 +126,23 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   void app.register(async (clinicalScope) => {
     clinicalScope.addHook('onRequest', createAuthenticator({ secret: options.auth.secret, now }));
     clinicalScope.addHook('onRequest', requireKnownCaller(services, now));
-    registerEncounterRoutes(clinicalScope, services);
     registerOrderRoutes(clinicalScope, services, clock);
+
+    // Reads carry two extra gates that writes do not: a role allowlist
+    // (writes are decided per instruction by the approval policy) and a
+    // per-actor rate limit that bounds a single token's bulk export.
+    const readRoles =
+      options.read?.roles !== undefined ? new Set(options.read.roles) : DEFAULT_READ_ROLES;
+    const readLimiter = createRateLimiter({
+      limit: options.read?.requestsPerMinute ?? DEFAULT_READS_PER_MINUTE,
+      windowMs: 60_000,
+      now: () => clock().getTime(),
+    });
+    void clinicalScope.register(async (readScope) => {
+      readScope.addHook('onRequest', requireReadRole(readRoles));
+      readScope.addHook('onRequest', rateLimitByActor(readLimiter));
+      registerEncounterRoutes(readScope, services);
+    });
   });
 
   return app;

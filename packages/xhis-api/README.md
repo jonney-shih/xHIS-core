@@ -26,6 +26,8 @@ this to a network or put real patient data behind it.**
 | `XHIS_POSTGRES_URL` | none (in-memory shell) | Connection string for `@xhis/postgres-shell`. Setting it requires `XHIS_API_TENANT_ID` **and the LDAP block** (roles from the directory); development identities are refused with it, and there is no switch to allow them. Never logged or echoed in errors. |
 | `XHIS_API_TENANT_ID` | none | 1-128 chars; the tenant every row is scoped to. Required with `XHIS_POSTGRES_URL`. |
 | `XHIS_API_RELAY_INTERVAL_SECONDS` | `5` | 0-3600. Pause between passes that deliver committed lab orders to the lab. `0` turns the delivery off (every lab order then stays "awaiting the lab" and a warning is printed at start). |
+| `XHIS_API_READ_ROLES` | `physician` only | Comma-separated roles allowed to READ clinical data (`GET /encounters...`). Set it explicitly to say who may read; an empty entry or duplicate stops startup. Writes are unaffected: they are decided per instruction by the approval policy. |
+| `XHIS_API_READ_RATE_LIMIT` | `120` | Reads per actor per minute (1-100000); `429` with `Retry-After` beyond it. Per process, fixed window: it bounds one stolen token, it is not a global quota. |
 | `XHIS_API_APPROVAL_POLICY_FILE` | none (built-in `EXAMPLE` policy, with a warning) | Path of the institution-approved approval policy (JSON). **Required with `XHIS_POSTGRES_URL`.** A malformed or unreadable file stops startup. See [`docs/APPROVAL_POLICY.md`](../../docs/APPROVAL_POLICY.md). |
 
 Bad configuration is reported in full and the process exits 1 before listening.

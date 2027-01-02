@@ -64,7 +64,8 @@ export function registerEncounterRoutes(scope: FastifyInstance, services: ApiSer
           'lab state unavailable; order status reported as unknown',
         );
       }
-      const detail = getEncounterDetail(context, request.params.id, lab);
+      const viewerId = request.actorId as string;
+      const detail = getEncounterDetail(context, request.params.id, viewerId, lab);
       if (!detail) {
         return reply.status(404).send({ error: { code: 'not_found' } });
       }
