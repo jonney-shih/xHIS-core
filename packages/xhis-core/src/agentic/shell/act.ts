@@ -100,10 +100,7 @@ export async function act<TCtx, TInstruction extends Kinded, TEffect, TError>(
     reasons: readonly string[],
     committed?: ExecutionOutcome<TCtx, TEffect>,
   ): Promise<CommitOutcome> => {
-    if (committed) {
-      await shell.commit(committed.context, committed.effects);
-    }
-    await shell.recordAudit({
+    const record = {
       proposal,
       decision,
       commitOutcome,
@@ -111,7 +108,16 @@ export async function act<TCtx, TInstruction extends Kinded, TEffect, TError>(
       effects: committed ? committed.effects : [],
       approval,
       recordedAt,
-    });
+    };
+    if (committed && shell.commitAndAudit) {
+      // Both or neither, when the shell can (see `ImperativeShell.commitAndAudit`).
+      await shell.commitAndAudit(committed.context, committed.effects, record);
+      return commitOutcome;
+    }
+    if (committed) {
+      await shell.commit(committed.context, committed.effects);
+    }
+    await shell.recordAudit(record);
     return commitOutcome;
   };
 

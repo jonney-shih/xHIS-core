@@ -51,6 +51,9 @@ export interface FakePgPool {
   readonly commits: readonly CommitRow[];
   readonly auditRows: readonly AuditRow[];
   readonly queryLog: readonly QueryLogEntry[];
+  /** Test switches. `failAuditInsert`: make every `INSERT INTO xhis_shell_audit` throw, as a real database would on a
+   * value it refuses to store -- to prove what happens to the rest of the transaction. */
+  readonly controls: { failAuditInsert: boolean };
 }
 
 interface FakePgClient {
@@ -63,6 +66,7 @@ export function createFakePgPool(): FakePgPool {
   const auditRows: AuditRow[] = [];
   const queryLog: QueryLogEntry[] = [];
   let auditSeq = 0;
+  const controls = { failAuditInsert: false };
 
   function makeClient(): FakePgClient {
     let pendingCommits: CommitRow[] = [];
@@ -136,6 +140,9 @@ export function createFakePgPool(): FakePgPool {
           return { rows: [] };
         }
         if (sql.startsWith('INSERT INTO xhis_shell_audit')) {
+          if (controls.failAuditInsert) {
+            throw new Error('invalid input syntax: the audit record could not be stored');
+          }
           const [tenantId, recordJson] = params as [string, string];
           auditSeq += 1;
           pendingAudit.push({ tenant_id: tenantId, seq: auditSeq, record: JSON.parse(recordJson) as unknown });
@@ -158,5 +165,6 @@ export function createFakePgPool(): FakePgPool {
     commits,
     auditRows,
     queryLog,
+    controls,
   };
 }

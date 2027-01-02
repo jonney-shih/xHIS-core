@@ -136,10 +136,17 @@ concurrent orders (one instance, then two) in which every order answered `201`
 is really stored. It runs whenever `XHIS_POSTGRES_TEST_URL` is set (the CI job
 sets it) and is skipped otherwise. I ran it against PostgreSQL 16 with a
 non-superuser role, as CI does; it has not been run against a hospital's own
-database. **Commit and audit are two separate transactions** (`actHuman` commits,
-then records the audit row), so a process that dies between them leaves a
-committed order with no audit record. That is untested and not fixed here: it
-needs the shell to commit both at once.
+database. **An order and its audit record are written in one
+transaction** (`ImperativeShell.commitAndAudit`, which `actHuman` uses when the
+shell offers it; the Postgres shell does): both are stored or neither is. Before
+this they were two transactions, and a failure between them left a committed
+order with no audit record. What is verified: against a real Postgres, an audit
+record the database refuses (a NUL character, which `jsonb` cannot store) rolls
+the order back too, at the shell and over HTTP (the request is a 500, nothing is
+placed, and the same order placed afterwards is stored once). What is **not**
+tested: a process actually killed mid-transaction (that rests on Postgres's own
+atomicity). The in-memory, file and SQLite shells do not offer `commitAndAudit`
+and still write the two separately.
 
 Every request opens its own shell (`ApiServices.openShell`). The Postgres shell
 numbers a commit from the version its own last read saw, so one shell shared by
