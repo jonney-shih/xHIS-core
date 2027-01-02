@@ -45,7 +45,7 @@ describe('runLabRelayPass', () => {
     const t = source([[placed('a')], [placed('b', 'imaging')], [placed('c')]]);
     const pass = await runLabRelayPass(t.s);
 
-    expect(pass).toEqual({ entries: 3, ordered: 2, failures: [] });
+    expect(pass).toEqual({ entries: 3, ordered: 2, failures: [], caughtUp: true });
     expect(Object.keys(t.lab()!.orders).sort()).toEqual(['a', 'c']);
     expect(t.position()).toBe(3);
   });
@@ -55,7 +55,7 @@ describe('runLabRelayPass', () => {
     await runLabRelayPass(t.s);
     const again = await runLabRelayPass(t.s);
 
-    expect(again).toEqual({ entries: 0, ordered: 0, failures: [] });
+    expect(again).toEqual({ entries: 0, ordered: 0, failures: [], caughtUp: true });
     expect(t.labCommits).toHaveLength(1);
   });
 
@@ -67,7 +67,7 @@ describe('runLabRelayPass', () => {
     await replay.s.labShell.commit(t.lab()!, []);
     const pass = await runLabRelayPass(replay.s);
 
-    expect(pass).toEqual({ entries: 1, ordered: 0, failures: [] });
+    expect(pass).toEqual({ entries: 1, ordered: 0, failures: [], caughtUp: true });
   });
 
   it('keeps reading while a batch comes back full, and stops at the first short one', async () => {
@@ -85,8 +85,11 @@ describe('runLabRelayPass', () => {
 
     const first = await runLabRelayPass(t.s);
     expect(first.entries).toBe(MAX_BATCHES_PER_PASS);
+    // It stopped at its limit with more left: the health check must not read this as caught up.
+    expect(first.caughtUp).toBe(false);
     const second = await runLabRelayPass(t.s);
     expect(second.entries).toBe(3);
+    expect(second.caughtUp).toBe(true);
     expect(Object.keys(t.lab()!.orders)).toHaveLength(MAX_BATCHES_PER_PASS + 3);
   });
 
@@ -102,7 +105,7 @@ describe('runLabRelayPass', () => {
       return { context, effects: [], outcomes } as unknown as ReturnType<NonNullable<Parameters<typeof runLabRelayPass>[1]>>;
     });
 
-    expect(pass).toEqual({ entries: 2, ordered: 1, failures: [{ orderId: 'a', reason: 'LabOrderNotFound' }] });
+    expect(pass).toEqual({ entries: 2, ordered: 1, failures: [{ orderId: 'a', reason: 'LabOrderNotFound' }], caughtUp: true });
     // A delivery guarantee, not a success guarantee: one refused order must not block the ones after it.
     expect(t.position()).toBe(2);
   });

@@ -6,6 +6,7 @@ import { buildApp } from './app.js';
 import { findRoleMismatches, readGroupRoleMapFile } from './groupRoleMap.js';
 import { createManagedLdapIdentity, describeDirectoryError, type ManagedLdapIdentity } from './ldapIdentity.js';
 import { createPostgresServices } from './postgresServices.js';
+import { createRelayHealth, type RelayHealth } from './relayHealth.js';
 import { startRelayLoop, type RelayLoop } from './relayLoop.js';
 import { createDevIdentitySource, createInMemoryServices, type IdentitySource } from './services.js';
 
@@ -120,9 +121,26 @@ async function main(): Promise<void> {
     process.stderr.write('warning: XHIS_POSTGRES_URL is not set; using an in-memory shell, nothing will be saved\n');
   }
 
+  // One loop per department, so one that is slow or failing does not hold up the others.
+  const departments = [
+    { name: 'lab', run: services.relayToLab },
+    { name: 'imaging', run: services.relayToImaging },
+    { name: 'pharmacy', run: services.relayToPharmacy },
+  ] as const;
+  // With delivery off there is nothing to judge, and /readyz says nothing about relays.
+  const relayHealth: RelayHealth | undefined =
+    config.value.relayIntervalSeconds > 0
+      ? createRelayHealth({
+          names: departments.map((department) => department.name),
+          clock: () => new Date(),
+          ...(config.value.relayStaleSeconds > 0 && { staleAfterMs: config.value.relayStaleSeconds * 1000 }),
+        })
+      : undefined;
+
   const app = buildApp({
     services,
     auth: { secret: config.value.authSecret },
+    ...(relayHealth !== undefined && { relayHealth }),
     read: {
       ...(config.value.readRoles !== undefined && { roles: config.value.readRoles }),
       requestsPerMinute: config.value.readRequestsPerMinute,
@@ -130,20 +148,15 @@ async function main(): Promise<void> {
     logger: { level: config.value.logLevel },
   });
 
-  // One loop per department, so one that is slow or failing does not hold up the others.
   const relayLoops: RelayLoop[] = [];
-  if (config.value.relayIntervalSeconds > 0) {
-    const departments = [
-      { name: 'lab', run: services.relayToLab },
-      { name: 'imaging', run: services.relayToImaging },
-      { name: 'pharmacy', run: services.relayToPharmacy },
-    ] as const;
+  if (relayHealth !== undefined) {
     for (const { name, run } of departments) {
       relayLoops.push(
         startRelayLoop({
           run,
           intervalMs: config.value.relayIntervalSeconds * 1000,
           isConflict: services.isCommitConflict,
+          onOutcome: (outcome) => relayHealth.record(name, outcome),
           onPass: (pass) => {
             app.log.info(
               { event: `${name}-relay`, entries: pass.entries, ordered: pass.ordered, failed: pass.failures.length },
@@ -161,6 +174,11 @@ async function main(): Promise<void> {
       );
     }
     process.stderr.write(`department relays (lab, imaging, pharmacy): every ${config.value.relayIntervalSeconds}s\n`);
+    process.stderr.write(
+      config.value.relayStaleSeconds > 0
+        ? `/readyz fails when a relay has had no good pass for ${config.value.relayStaleSeconds}s\n`
+        : 'warning: XHIS_API_RELAY_STALE_SECONDS=0; /readyz reports relay lag but never fails because of it\n',
+    );
   } else {
     process.stderr.write('warning: XHIS_API_RELAY_INTERVAL_SECONDS=0; orders will not be delivered to the lab, imaging or the pharmacy\n');
   }

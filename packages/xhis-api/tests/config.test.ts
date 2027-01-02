@@ -7,7 +7,7 @@ describe('loadConfig', () => {
   it('defaults to loopback, port 3000, info logging', () => {
     expect(loadConfig({ XHIS_API_AUTH_SECRET: SECRET })).toEqual({
       ok: true,
-      value: { host: '127.0.0.1', port: 3000, logLevel: 'info', authSecret: SECRET, devIdentities: [], relayIntervalSeconds: 5, readRequestsPerMinute: 120 },
+      value: { host: '127.0.0.1', port: 3000, logLevel: 'info', authSecret: SECRET, devIdentities: [], relayIntervalSeconds: 5, relayStaleSeconds: 60, readRequestsPerMinute: 120 },
     });
   });
 
@@ -304,6 +304,38 @@ describe('loadConfig', () => {
         expect(loadConfig({ ...base, XHIS_API_READ_RATE_LIMIT: bad }), JSON.stringify(bad)).toMatchObject({ ok: false });
       }
     });
+  });
+});
+
+describe('XHIS_API_RELAY_STALE_SECONDS', () => {
+  const base = { XHIS_API_AUTH_SECRET: 'x'.repeat(32) };
+
+  it('defaults to a minute, or six intervals when that is longer', () => {
+    expect(loadConfig(base)).toMatchObject({ ok: true, value: { relayStaleSeconds: 60 } });
+    expect(loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: '30' })).toMatchObject({ ok: true, value: { relayStaleSeconds: 180 } });
+    expect(loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: '3600' })).toMatchObject({ ok: true, value: { relayStaleSeconds: 21_600 } });
+  });
+
+  it('takes an explicit value of at least two intervals, and 0 means never fail readiness', () => {
+    expect(loadConfig({ ...base, XHIS_API_RELAY_STALE_SECONDS: '10' })).toMatchObject({ ok: true, value: { relayStaleSeconds: 10 } });
+    expect(loadConfig({ ...base, XHIS_API_RELAY_STALE_SECONDS: '0' })).toMatchObject({ ok: true, value: { relayStaleSeconds: 0 } });
+  });
+
+  it('refuses a value too short to tell a stuck relay from a slow pass', () => {
+    const result = loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: '5', XHIS_API_RELAY_STALE_SECONDS: '9' });
+    expect(result).toMatchObject({ ok: false });
+    expect(JSON.stringify(result)).toContain('XHIS_API_RELAY_STALE_SECONDS');
+    expect(loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: '5', XHIS_API_RELAY_STALE_SECONDS: '10' })).toMatchObject({ ok: true });
+  });
+
+  it('does not judge the value against an interval when delivery is off', () => {
+    expect(loadConfig({ ...base, XHIS_API_RELAY_INTERVAL_SECONDS: '0', XHIS_API_RELAY_STALE_SECONDS: '1' })).toMatchObject({ ok: true });
+  });
+
+  it.each(['-1', '86401', '1.5', 'soon'])('refuses %j', (value) => {
+    const result = loadConfig({ ...base, XHIS_API_RELAY_STALE_SECONDS: value });
+    expect(result).toMatchObject({ ok: false });
+    expect(JSON.stringify(result)).toContain('XHIS_API_RELAY_STALE_SECONDS');
   });
 });
 

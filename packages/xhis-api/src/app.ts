@@ -5,6 +5,7 @@ import { DEFAULT_READ_ROLES, rateLimitByActor, requireReadRole } from './auth/re
 import { createRateLimiter } from './rateLimit.js';
 import { registerEncounterRoutes } from './routes/encounters.js';
 import { registerOrderRoutes } from './routes/orders.js';
+import type { RelayHealth } from './relayHealth.js';
 import type { ApiServices } from './services.js';
 
 export interface BuildAppOptions {
@@ -14,6 +15,12 @@ export interface BuildAppOptions {
    * stamps onto clinical records. Injectable so both are testable. */
   readonly clock?: () => Date;
   readonly logger?: FastifyServerOptions['logger'];
+  /**
+   * How the department relays are doing (`relayHealth.ts`). Omitted, as in
+   * tests and when delivery is off: `/readyz` says nothing about relays. Given,
+   * `/readyz` is 503 while any relay is stale and otherwise reports each one's lag.
+   */
+  readonly relayHealth?: RelayHealth;
   /**
    * Who may read clinical data, and how fast. Omitted: read roles default
    * to `physician` only (`DEFAULT_READ_ROLES`), and each actor may make 120 reads per minute.
@@ -83,8 +90,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   /** Readiness: can the API reach the state it would write to, and can it
    * still tell who holds which role? An instance that cannot answer the
-   * second would refuse every caller, so it must not look ready. The
-   * response never says which dependency failed; the log does. */
+   * second would refuse every caller, so it must not look ready. The same
+   * goes for a department relay that has stopped getting through (when
+   * `relayHealth` is given). A refusal never says which dependency failed;
+   * the log does. A ready answer also carries each relay's lag. */
   app.get('/readyz', async (request, reply) => {
     try {
       if (!services.identityReady()) {
@@ -92,7 +101,17 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         return reply.status(503).send({ status: 'unavailable' });
       }
       await services.openShell().readLatest();
-      return { status: 'ready' };
+      const staleRelays = options.relayHealth?.stale() ?? [];
+      if (staleRelays.length > 0) {
+        // Orders would still be accepted, but their status on the physician's
+        // screen would read "awaiting" for orders that may have been delivered.
+        request.log.error(
+          { relays: options.relayHealth?.status() },
+          `readiness check failed: no successful relay pass in time for: ${staleRelays.join(', ')}`,
+        );
+        return reply.status(503).send({ status: 'unavailable' });
+      }
+      return options.relayHealth === undefined ? { status: 'ready' } : { status: 'ready', relays: options.relayHealth.status() };
     } catch (error) {
       request.log.error({ err: error }, 'readiness check failed');
       return reply.status(503).send({ status: 'unavailable' });

@@ -232,10 +232,12 @@ domain itself doesn't model them yet), and any visual design system.
 - Order-status feedback to the physician depends on the outbox relays
   running. **Done for lab, imaging and pharmacy orders** (step 7): `xhis-api`
   runs one relay per department on a timer and reports awaiting / received /
-  (performed) / completed / cancelled / unknown per order. Still open: a relay
-  that is failing is indistinguishable from one that is merely slow (no lag
-  metric or `/readyz` signal), a refused order is skipped rather than retried
-  or dead-lettered, and "received" only means the order is in that
+  (performed) / completed / cancelled / unknown per order. A relay that stops
+  getting through is now visible: `/readyz` reports each relay's lag and is 503
+  once one is stale (`XHIS_API_RELAY_STALE_SECONDS`). Still open: the
+  physician's screen cannot tell a stuck relay from a slow one, the age of the
+  oldest undelivered order is not measured, a refused order is skipped rather
+  than retried or dead-lettered, and "received" only means the order is in that
   department's record -- no department has a screen, so the encounter screen
   says that beside the list.
 - CPOE is high-stakes: the UI must show the server's rejection reasons
@@ -265,5 +267,5 @@ domain itself doesn't model them yet), and any visual design system.
    exists is therefore no longer re-created on every start; changing one needs
    an explicit migration. **Not done:**
    any department-side screen, so nothing is known to have been seen or
-   acted on; result and report text, a lag metric or readiness signal for a
-   stuck relay, dead-lettering of a refused order.
+   acted on; result and report text, the age of the oldest undelivered order,
+   dead-lettering of a refused order.

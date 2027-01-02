@@ -26,6 +26,7 @@ this to a network or put real patient data behind it.**
 | `XHIS_POSTGRES_URL` | none (in-memory shell) | Connection string for `@xhis/postgres-shell`. Setting it requires `XHIS_API_TENANT_ID` **and the LDAP block** (roles from the directory); development identities are refused with it, and there is no switch to allow them. Never logged or echoed in errors. |
 | `XHIS_API_TENANT_ID` | none | 1-128 chars; the tenant every row is scoped to. Required with `XHIS_POSTGRES_URL`. |
 | `XHIS_API_RELAY_INTERVAL_SECONDS` | `5` | 0-3600. Pause between passes of each department's relay (lab, imaging, pharmacy), which deliver committed orders into that department's record. `0` turns the delivery off (every order then stays "awaiting" and a warning is printed at start). |
+| `XHIS_API_RELAY_STALE_SECONDS` | 6 intervals, at least `60` | 0-86400. A relay with no good pass for this long makes `/readyz` 503. At least twice `XHIS_API_RELAY_INTERVAL_SECONDS` (or the lag is not told apart from a slow pass), or `0` to report the lag without ever failing readiness. |
 | `XHIS_API_READ_ROLES` | `physician` only | Comma-separated roles allowed to READ clinical data (`GET /encounters...`). Set it explicitly to say who may read; an empty entry or duplicate stops startup. Writes are unaffected: they are decided per instruction by the approval policy. |
 | `XHIS_API_READ_RATE_LIMIT` | `120` | Reads per actor per minute (1-100000); `429` with `Retry-After` beyond it. Per process, fixed window: it bounds one stolen token, it is not a global quota. |
 | `XHIS_API_APPROVAL_POLICY_FILE` | none (built-in `EXAMPLE` policy, with a warning) | Path of the institution-approved approval policy (JSON). **Required with `XHIS_POSTGRES_URL`.** A malformed or unreadable file stops startup. See [`docs/APPROVAL_POLICY.md`](../../docs/APPROVAL_POLICY.md). |
@@ -37,7 +38,7 @@ Bad configuration is reported in full and the process exits 1 before listening.
 | | Auth | |
 |---|---|---|
 | `GET /healthz` | public | liveness |
-| `GET /readyz` | public | can the shell be read; 503 without saying why |
+| `GET /readyz` | public | can the shell be read, and is every department relay getting through; 503 without saying why, and a ready answer carries each relay's lag (see "Relay health") |
 | `GET /whoami` | token | the actor and roles the server resolved from the token |
 | `GET /encounters?status=&limit=&offset=` | token + a known identity holding at least one role | newest check-in first; unknown query parameters are a 400 |
 | `GET /encounters/:id` | same | the encounter with its SOAP notes and CPOE orders; each order carries `fulfilment` (see *Order status after placing*) |
@@ -177,13 +178,59 @@ What to know before relying on it:
   indefinitely. Each engine can only refuse a duplicate today, so this cannot
   happen yet, but the server logs `<department>-relay-refused` with the order id
   if it ever does; there is no dead-letter store or alert on it.
-- **A stuck relay looks like "awaiting".** If every pass fails (say the
-  database is unreachable for one department's stream only), `/readyz` does not
-  say so. There is no lag metric yet.
+- **A stuck relay no longer looks like "awaiting" to an operator** (see "Relay
+  health" below), but the physician's screen still reads "awaiting" for an
+  order a stuck relay has not delivered: the screen cannot know. The oldest
+  undelivered order's age is not measured.
 - **A prescription is only a medication code.** The pharmacy receives no
   quantity, dose, route, frequency or duration, and nothing checks allergies or
   interactions (`docs/PHARMACY_QUESTIONS.md`).
 - Not verified against a hospital's own database.
+
+## Relay health
+
+A relay that cannot get through (its cursor cannot be saved, its stream cannot
+be read, the database is unreachable for it only) leaves every new order
+showing "awaiting", which looks the same as "just slow". So each relay loop
+reports how every pass ended, and `/readyz` carries the result:
+
+```json
+{ "status": "ready",
+  "relays": { "lab": { "state": "ok", "secondsSinceOk": 1, "consecutiveErrors": 0,
+                       "caughtUp": true, "refusedOrders": 0 }, "imaging": { ... }, "pharmacy": { ... } } }
+```
+
+- `secondsSinceOk` is the lag metric: seconds since the relay last finished a
+  pass. A pass with nothing to do counts; so does one that lost a race to
+  another instance (someone else is advancing the cursor, so this instance is
+  not stuck); a failed pass does not.
+- `state`: `starting` (no good pass yet, still within the allowance), `ok`, or
+  `stale` (no good pass for `XHIS_API_RELAY_STALE_SECONDS`).
+- **While any relay is `stale`, `/readyz` is `503 {"status":"unavailable"}`**
+  (no relay named, no reason given), and the log says which relays and how late
+  (`readiness check failed: no successful relay pass in time for: ...`, with
+  each relay's status). It is ready again on the first good pass.
+- `caughtUp: false` means the last pass stopped at its batch limit with commits
+  still unread (a backlog after downtime); the next pass carries on.
+- `refusedOrders` counts orders a department refused since this process
+  started (skipped, never retried; the log names each one).
+
+Things to know before relying on it:
+
+- **A stale relay takes the instance out of rotation, although orders would
+  still be accepted.** That is deliberate, since the alternative is physicians
+  reading "awaiting" for orders that may have been delivered, but if the
+  relay's failure is shared (one broken stream), every instance goes unready
+  together. `XHIS_API_RELAY_STALE_SECONDS=0` turns the 503 off and keeps the
+  numbers.
+- The check runs when something probes `/readyz`; nothing logs the moment a
+  relay turns stale or recovers. An orchestrator probing every few seconds
+  gives that.
+- The figures are per process: they reset on restart, and each instance
+  reports its own.
+- Checked against a real Postgres by revoking the right to save the cursor:
+  `/readyz` went 503 after the allowance with every relay stale, and was ready
+  again on the first pass after the grant came back, the stuck order delivered.
 
 ## What it does not do yet
 

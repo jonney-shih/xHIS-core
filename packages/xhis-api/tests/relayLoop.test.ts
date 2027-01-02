@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startRelayLoop } from '../src/relayLoop.js';
 import type { LabRelayPass } from '../src/labRelay.js';
 
-const PASS: LabRelayPass = { entries: 1, ordered: 1, failures: [] };
-const IDLE: LabRelayPass = { entries: 0, ordered: 0, failures: [] };
+const PASS: LabRelayPass = { entries: 1, ordered: 1, failures: [], caughtUp: true };
+const IDLE: LabRelayPass = { entries: 0, ordered: 0, failures: [], caughtUp: true };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -57,8 +57,44 @@ describe('startRelayLoop', () => {
     loop.stop();
   });
 
+  describe('onOutcome (what a health check listens to)', () => {
+    it('hears every pass, idle ones included, and what each ended as', async () => {
+      const onOutcome = vi.fn();
+      const run = vi
+        .fn()
+        .mockResolvedValueOnce(IDLE)
+        .mockResolvedValueOnce(PASS)
+        .mockRejectedValueOnce(new Error('lost the race'))
+        .mockRejectedValueOnce(new Error('db down'))
+        .mockResolvedValue(IDLE);
+      const loop = startRelayLoop({
+        run,
+        intervalMs: 1000,
+        isConflict: (error) => error instanceof Error && error.message === 'lost the race',
+        onError: vi.fn(),
+        onOutcome,
+      });
+
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(onOutcome.mock.calls.map(([outcome]) => outcome.kind)).toEqual(['ok', 'ok', 'conflict', 'error', 'ok']);
+      expect(onOutcome.mock.calls[3]![0]).toMatchObject({ kind: 'error', error: expect.objectContaining({ message: 'db down' }) });
+      loop.stop();
+    });
+
+    it('a lost race is not handed to onError, a failure is', async () => {
+      const onError = vi.fn();
+      const run = vi.fn().mockRejectedValueOnce(new Error('race')).mockRejectedValueOnce(new Error('broken')).mockResolvedValue(IDLE);
+      const loop = startRelayLoop({ run, intervalMs: 1000, isConflict: (e) => (e as Error).message === 'race', onError, onOutcome: vi.fn() });
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'broken' }));
+      loop.stop();
+    });
+  });
+
   it('reports a pass with a refused order even when nothing was ordered', async () => {
-    const refused: LabRelayPass = { entries: 1, ordered: 0, failures: [{ orderId: 'a', reason: 'LabOrderNotFound' }] };
+    const refused: LabRelayPass = { entries: 1, ordered: 0, failures: [{ orderId: 'a', reason: 'LabOrderNotFound' }], caughtUp: true };
     const onPass = vi.fn();
     const loop = startRelayLoop({ run: vi.fn().mockResolvedValue(refused), intervalMs: 1000, isConflict: () => false, onPass, onError: vi.fn() });
 

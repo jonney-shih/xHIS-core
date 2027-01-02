@@ -33,6 +33,9 @@ export interface RelayPass {
   /** Orders that reached the department in this pass. */
   readonly ordered: number;
   readonly failures: readonly RelayFailure[];
+  /** False when the pass stopped at `MAX_BATCHES_PER_PASS` with more commits
+   * still to read (a backlog after downtime); the next pass carries on. */
+  readonly caughtUp: boolean;
 }
 
 type SourceCommits = readonly { readonly effects: readonly OutpatientEffect[] }[];
@@ -87,6 +90,7 @@ async function runPass<TContext, TEffect>(
   let entries = 0;
   let ordered = 0;
   const failures: RelayFailure[] = [];
+  let caughtUp = false;
 
   for (let batch = 0; batch < MAX_BATCHES_PER_PASS; batch += 1) {
     let batchEntries = 0;
@@ -105,10 +109,13 @@ async function runPass<TContext, TEffect>(
       if (outcome.delivered) ordered += 1;
       if (outcome.failure !== undefined) failures.push(outcome.failure);
     }
-    if (batchEntries < source.batchSize) break;
+    if (batchEntries < source.batchSize) {
+      caughtUp = true;
+      break;
+    }
   }
 
-  return { entries, ordered, failures };
+  return { entries, ordered, failures, caughtUp };
 }
 
 /** The outpatient-to-lab delivery: every committed CPOE lab order becomes a lab order. */

@@ -25,6 +25,8 @@ export interface ApiConfig {
   /** Seconds between passes that deliver committed lab orders to the lab.
    * 0 turns the delivery off (an order then stays "awaiting the lab"). */
   readonly relayIntervalSeconds: number;
+  /** Past this many seconds without a good relay pass `/readyz` fails; 0 = report the lag, never fail. */
+  readonly relayStaleSeconds: number;
   /** Roles allowed to read clinical data. Absent: every role the approval
    * policy lists (see `defaultReadRoles`). */
   readonly readRoles?: readonly string[];
@@ -61,6 +63,7 @@ const DEFAULT_READ_REQUESTS_PER_MINUTE = 120;
 const DEFAULT_LDAP_REFRESH_SECONDS = 300;
 const DEFAULT_LDAP_MAX_CACHE_AGE_SECONDS = 900;
 const DEFAULT_RELAY_INTERVAL_SECONDS = 5;
+const MIN_RELAY_STALE_SECONDS = 60;
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
@@ -129,6 +132,17 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
 
   const relayIntervalSeconds = boundedInteger(env, 'XHIS_API_RELAY_INTERVAL_SECONDS', DEFAULT_RELAY_INTERVAL_SECONDS, 0, 3600, issues);
 
+  // A relay is judged stale when it has had no good pass for this long. Left
+  // to itself it is 6 intervals (never less than a minute); an explicit value
+  // must leave room for at least two, or one slow pass would flap readiness.
+  const defaultStaleSeconds = Math.max(MIN_RELAY_STALE_SECONDS, 6 * relayIntervalSeconds);
+  const relayStaleSeconds = boundedInteger(env, 'XHIS_API_RELAY_STALE_SECONDS', defaultStaleSeconds, 0, 86_400, issues);
+  if (relayIntervalSeconds > 0 && relayStaleSeconds > 0 && relayStaleSeconds < 2 * relayIntervalSeconds) {
+    issues.push(
+      `'XHIS_API_RELAY_STALE_SECONDS' (${relayStaleSeconds}) must be at least twice 'XHIS_API_RELAY_INTERVAL_SECONDS' (${relayIntervalSeconds}), or 0 to report lag without ever failing readiness`,
+    );
+  }
+
   const readRoles = parseReadRoles(env['XHIS_API_READ_ROLES'], issues);
 
   const rawRate = env['XHIS_API_READ_RATE_LIMIT'] ?? String(DEFAULT_READ_REQUESTS_PER_MINUTE);
@@ -147,6 +161,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     authSecret,
     devIdentities,
     relayIntervalSeconds,
+    relayStaleSeconds,
     ...(ldap && { ldap }),
     ...(postgres && { postgres }),
     ...(approvalPolicyFile !== undefined && { approvalPolicyFile }),

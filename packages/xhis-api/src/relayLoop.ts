@@ -1,5 +1,11 @@
 import type { RelayPass } from './departmentRelay.js';
 
+/** What one tick ended as. A lost race is not a failure: another instance is advancing. */
+export type RelayOutcome =
+  | { readonly kind: 'ok'; readonly pass: RelayPass }
+  | { readonly kind: 'conflict' }
+  | { readonly kind: 'error'; readonly error: unknown };
+
 export interface RelayLoopOptions {
   /** One pass of a department's delivery (`ApiServices.relayToLab` and its siblings). */
   readonly run: () => Promise<RelayPass>;
@@ -11,6 +17,9 @@ export interface RelayLoopOptions {
   readonly onPass?: (pass: RelayPass) => void;
   /** A pass failed for a reason other than a lost race. */
   readonly onError: (error: unknown) => void;
+  /** Called after EVERY pass, idle ones included, with how it ended: this is
+   * what a health check needs (`onPass` stays quiet about idle passes). Must not throw. */
+  readonly onOutcome?: (outcome: RelayOutcome) => void;
 }
 
 export interface RelayLoop {
@@ -35,12 +44,20 @@ export function startRelayLoop(options: RelayLoopOptions): RelayLoop {
   };
 
   const tick = async (): Promise<void> => {
+    let outcome: RelayOutcome;
     try {
       const pass = await options.run();
+      outcome = { kind: 'ok', pass };
       if (pass.ordered > 0 || pass.failures.length > 0) options.onPass?.(pass);
     } catch (error) {
-      if (!options.isConflict(error)) options.onError(error);
+      if (options.isConflict(error)) {
+        outcome = { kind: 'conflict' };
+      } else {
+        outcome = { kind: 'error', error };
+        options.onError(error);
+      }
     }
+    options.onOutcome?.(outcome);
     schedule();
   };
 

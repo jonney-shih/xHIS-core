@@ -79,7 +79,7 @@ describe.each(cases)('the $name relay pass', (c) => {
   it('delivers its orders, skips the other departments\' orders, and moves the cursor past every entry', async () => {
     const { pass, t } = await c.run([[placed('a', c.mine)], [placed('b', LAB)], [placed('c', c.mine)]]);
 
-    expect(pass).toEqual({ entries: 3, ordered: 2, failures: [] });
+    expect(pass).toEqual({ entries: 3, ordered: 2, failures: [], caughtUp: true });
     expect(Object.keys((t.state() as Record<string, object>)[c.key]!).sort()).toEqual(['a', 'c']);
     expect(t.position()).toBe(3);
   });
@@ -89,7 +89,7 @@ describe.each(cases)('the $name relay pass', (c) => {
     const first = makeSource<any, any>(log);
     const run = c.name === 'imaging' ? runImagingRelayPass : runPharmacyRelayPass;
     await run(first.source as never);
-    expect(await run(first.source as never)).toEqual({ entries: 0, ordered: 0, failures: [] });
+    expect(await run(first.source as never)).toEqual({ entries: 0, ordered: 0, failures: [], caughtUp: true });
 
     // Same department state, cursor lost: the department refuses the repeat, and that is not a failure.
     const replay = makeSource<any, any>(log);
@@ -97,7 +97,7 @@ describe.each(cases)('the $name relay pass', (c) => {
     const committedBefore = replay.commits.length;
     const pass = await run(replay.source as never);
 
-    expect(pass).toEqual({ entries: 1, ordered: 0, failures: [] });
+    expect(pass).toEqual({ entries: 1, ordered: 0, failures: [], caughtUp: true });
     expect(replay.commits.length).toBe(committedBefore);
   });
 
@@ -113,7 +113,7 @@ describe.each(cases)('the $name relay pass', (c) => {
     };
     const { pass, t } = await c.run([[placed('a', c.mine)], [placed('b', c.mine)]], undefined, react);
 
-    expect(pass).toEqual({ entries: 2, ordered: 1, failures: [{ orderId: 'a', reason: c.failureKind }] });
+    expect(pass).toEqual({ entries: 2, ordered: 1, failures: [{ orderId: 'a', reason: c.failureKind }], caughtUp: true });
     expect(t.position()).toBe(2);
   });
 
